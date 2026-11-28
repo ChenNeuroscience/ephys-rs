@@ -6,12 +6,12 @@ Basic mode is for running experiments without thinking about the graph. It's whe
 
 ## Starting out
 
-With nothing set up, the home pane offers your recent files, and the *quick actions* your build has. A quick action
-is a ready-made change to the setup. Chen-neuro's "Standard LTX graph" adds a whole tetrode rig in one click: an
+With nothing set up, the home pane offers your recent files, and your *quick actions*. A quick action is a
+ready-made change to the setup, which you can [make your own](quick-actions.md). Chen-neuro's "Standard LTX graph" adds a whole tetrode rig in one click: an
 acquisition board and a camera, with spikes, EEG, digital inputs and positions viewed and recorded, and each
 recording's positions put on the board's clock once it's written; and an Arduino, setting its pin 8 high while
-acquiring, once its port is chosen in its settings (it never guesses which Arduino). Your lab's build will have its
-own.
+acquiring, once its port is chosen in its settings (it never guesses which Arduino). Your lab can use chen-neuro's,
+change them, or make its own.
 
 ![Recent files in the basic view](../../tests/snapshots/basic_recent_files.png)
 
@@ -33,19 +33,10 @@ Then use **Play** and **Record** in the toolbar, as in [a typical session](READM
 
 ## Your own quick actions
 
-You can make your own quick actions, and choose which are offered, in Settings › Quick actions. **New…** makes one
-from the setup as it is (or from the nodes selected). The editor shows its nodes as a graph, much as advanced mode
-does, with a note under each saying what it does; select one to change that, or delete it with the bin at the top
-right (or Delete or Backspace). With nothing selected, it says how the quick action compares with the open graph (the setup open in the
-app, which the editor always calls that), and can add what's missing from it. Some choices
-are taken from the open graph (a node's settings, where its window goes, the base directory's mode): beside each,
-an orange square means as saved in the quick action, and a green dot as in the open graph. They can't be edited
-in the editor, but clicking the mark adopts the open graph's setting. **Help** in the editor's title bar opens this page.
-
-Quick actions are files, so you can share them by copying the files (the folder icon opens their folder) and using
-**Import…** on another computer. The lab's quick actions come in the release's zip, in its "Quick actions" folder,
-to import. Until there are some, the home pane links to managing them, and to building a graph from scratch in
-advanced mode.
+You can make your own quick actions, change them, and share them, in Settings › Quick actions. The lab's quick
+actions come in the release's zip, in its "Quick actions" folder, to import. Until there are some, the home pane links
+to managing them, and to building a graph from scratch in advanced mode. [Quick actions](quick-actions.md) says how
+they work, and all you can do with them.
 
 ## What basic mode leaves out
 

@@ -33,6 +33,8 @@ pub struct Panes<'a, N: NodesEnum, A: AnnotationsEnum> {
     pub annotations: &'a mut Annotations<A>,
     pub resolved: &'a Resolved<N::Edges>,
     pub colours: &'static Colours,
+    /// The theme's picture, in the home pane's corner (see `Theme::home_image`).
+    pub home_image: Option<&'static [u8]>,
     pub runner: Option<&'a Runner<N>>,
     /// What the running nodes' passes share with the GUI, or once the run's stopped, what the last run's shared.
     pub shared: Option<&'a crate::engine::SharedByNode>,
@@ -251,6 +253,7 @@ impl<N: NodesEnum, A: AnnotationsEnum> Panes<'_, N, A> {
                 self.recent,
                 self.locked,
                 self.mode == Mode::Advanced,
+                self.home_image,
                 self.events,
             ),
             Pane::Graph => {

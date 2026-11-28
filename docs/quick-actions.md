@@ -120,7 +120,7 @@ its window, if it's closed, closed); the edges between them, connected if free; 
 windows, opened if not, where they are now (those floating, in the default location). Each quick action has buttons
 to edit it and delete its file; the folder icon opens the folder. The editor's titled "New Quick Action" until the
 quick action's saved, then "Edit Quick Action", with **Help** in its title bar linking to
-[the user guide](user/basic-mode.md#your-own-quick-actions).
+[the user guide's page](user/quick-actions.md).
 
 The editor shows the quick action's nodes and edges as a graph, on a canvas like the app's, most of the window's
 size:
