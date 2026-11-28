@@ -9,9 +9,9 @@ Electrophysiology software derived from [Open Ephys](https://github.com/open-eph
 
 ## A quick tour
 
-![A tour of the chen-neuro build of ephys-rs: live spikes, LFP and tracking, alarms, recording (with a script run on each recording, and stopping when left unattended), the graph, and the developer tools](assets/tour.gif)
+![A tour of the chen-neuro build of ephys-rs: live spikes, LFP and tracking, alarms, recording (with a script run on each recording, and stopping when left unattended), the graph, quick actions of your own, and the developer tools](assets/tour.gif)
 
-This is the Chen lab's build, [chen-neuro](examples/chen-neuro), so its quick actions and the way it names recordings are specific to that lab. Yours can differ: see [a build for your lab](#a-build-for-your-lab).
+This is the Chen lab's build, [chen-neuro](examples/chen-neuro), with the lab's quick actions, so the way it names recordings and the setups its quick actions make are specific to that lab. Other labs can use it too: see [customising for your lab](#customising-for-your-lab).
 
 Start from a quick action, or build your own graph of sources, processing, viewers and writers, then press Play. It acquires from Open Ephys and Intan boards and FLIR cameras, and records [LTX format](https://github.com/ChenNeuroscience/ltx-format) or Open Ephys binary.
 
@@ -28,13 +28,13 @@ Start from a quick action, or build your own graph of sources, processing, viewe
 
 ## Downloads
 
-Each push to `main` is tested and built on Windows and macOS by GitHub Actions, and published as a [release](https://github.com/ChenNeuroscience/ephys-rs/releases). These are the Chen lab's build. On macOS the app isn't notarised, so the first time, right-click it and choose Open.
+Each push to `main` is tested and built on Windows and macOS by GitHub Actions, and published as a [release](https://github.com/ChenNeuroscience/ephys-rs/releases). These are the Chen lab's build, with the lab's quick actions in the zip's "Quick actions" folder, to import. On macOS the app isn't notarised, so the first time, right-click it and choose Open.
 
-## A build for your lab
+## Customising for your lab
 
-We expect each lab to need its own build, because everyone is doing something a bit special: a different rig, different file names, or a processing step of your own. Our build is in [`examples/chen-neuro`](examples/chen-neuro).
+Much of what differs between labs, such as how each rig is set up, which devices it uses, and how its windows are laid out, can be captured as [quick actions](docs/user/quick-actions.md). You make them in the app, from a setup you've built, without programming, and share them by copying their files. So you can start with our release, importing our quick actions as a starting point, or making your own.
 
-This isn't hard to do, especially with today's AI. Point an agent at this repository, tell it you want a build for your own lab, and describe what's different about your experiments. Your build is a small program that picks the components it needs and adds its own, so most of the work is already done.
+Once your needs are more specialised, such as a device or a processing step of your own, or recordings named in a way of your own, you'll need a build of your own. Ours is in [`examples/chen-neuro`](examples/chen-neuro). This isn't hard to do, especially with today's AI. Point an agent at this repository, tell it you want a build for your own lab, and describe what's different about your experiments. Your build is a small program that picks the components it needs and adds its own, so most of the work is already done, and your quick actions keep working in it.
 
 ## Developing
 

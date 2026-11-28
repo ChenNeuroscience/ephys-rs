@@ -7,14 +7,30 @@ use ephys_rs::theme::{Colours, Theme};
 /// Every standard theme. The first is the default.
 pub const THEMES: &[Theme] = &[DARK, LIGHT, RED_ENVELOPE, SPANGLED, SONG_CONTEST];
 
-pub const DARK: Theme = Theme { name: "Dark", colours: DARK_COLOURS };
-pub const LIGHT: Theme = Theme { name: "Light", colours: LIGHT_COLOURS };
-/// The Red Envelope theme is the red and gold of a hongbao.
-pub const RED_ENVELOPE: Theme = Theme { name: "Red Envelope", colours: RED_ENVELOPE_COLOURS };
-/// The Spangled theme is the red, white and blue of the stars and stripes.
-pub const SPANGLED: Theme = Theme { name: "Spangled", colours: SPANGLED_COLOURS };
-/// The Song Contest theme is the blue and gold of the European flag.
-pub const SONG_CONTEST: Theme = Theme { name: "Song Contest", colours: SONG_CONTEST_COLOURS };
+pub const DARK: Theme = Theme { name: "Dark", colours: DARK_COLOURS, home_image: Some(RODENT) };
+pub const LIGHT: Theme = Theme { name: "Light", colours: LIGHT_COLOURS, home_image: Some(RODENT) };
+/// Dark and Light have a happy rodent in the home pane's corner, sitting up and winking.
+const RODENT: &[u8] = include_bytes!("../assets/home/rodent.png");
+/// The Red Envelope theme is the red and gold of a hongbao, with 福 (good fortune) in the home pane's corner.
+pub const RED_ENVELOPE: Theme = Theme {
+    name: "Red Envelope",
+    colours: RED_ENVELOPE_COLOURS,
+    home_image: Some(include_bytes!("../assets/home/red_envelope.png")),
+};
+/// The Spangled theme is the red, white and blue of the stars and stripes, with the flag waving in the home pane's
+/// corner.
+pub const SPANGLED: Theme = Theme {
+    name: "Spangled",
+    colours: SPANGLED_COLOURS,
+    home_image: Some(include_bytes!("../assets/home/spangled.png")),
+};
+/// The Song Contest theme is the blue and gold of the European flag, with Europe's Nobel Prizes in Neuroscience in the
+/// home pane's corner.
+pub const SONG_CONTEST: Theme = Theme {
+    name: "Song Contest",
+    colours: SONG_CONTEST_COLOURS,
+    home_image: Some(include_bytes!("../assets/home/song_contest.png")),
+};
 
 const DARK_COLOURS: Colours = Colours {
     dark: true,
@@ -38,6 +54,7 @@ const DARK_COLOURS: Colours = Colours {
     success: Color32::from_rgb(90, 200, 120),
     shadow: Color32::from_black_alpha(90),
     chrome: None,
+    cards: None,
 };
 
 const LIGHT_COLOURS: Colours = Colours {
@@ -62,6 +79,7 @@ const LIGHT_COLOURS: Colours = Colours {
     success: Color32::from_rgb(36, 148, 70),
     shadow: Color32::from_black_alpha(40),
     chrome: None,
+    cards: None,
 };
 
 /// Red Envelope's panels are lacquer red, what's raised on them a brighter red, and gold what stands out. Views of data stay
@@ -88,10 +106,11 @@ const RED_ENVELOPE_COLOURS: Colours = Colours {
     success: Color32::from_rgb(110, 230, 170),
     shadow: Color32::from_black_alpha(110),
     chrome: None,
+    cards: None,
 };
 
-/// Spangled's panes are white and pale blue, edged and written in the flag's Old Glory Blue, and its chrome (the
-/// menu bar, toolbar and status bar) is Old Glory Red, with white text.
+/// Spangled's panes are white and pale blue, edged and written in the flag's Old Glory Blue, its chrome (the menu
+/// bar, toolbar and status bar) Old Glory Red, with white text, and its cards around views of data Old Glory Blue.
 const SPANGLED_COLOURS: Colours = Colours {
     dark: false,
     background: Color32::from_rgb(208, 220, 238),
@@ -114,6 +133,7 @@ const SPANGLED_COLOURS: Colours = Colours {
     success: Color32::from_rgb(36, 148, 70),
     shadow: Color32::from_black_alpha(40),
     chrome: Some(&SPANGLED_CHROME),
+    cards: Some(&SPANGLED_CARDS),
 };
 
 /// Spangled's chrome is Old Glory Red, with white text, and white for what stands out on it.
@@ -139,6 +159,34 @@ const SPANGLED_CHROME: Colours = Colours {
     success: Color32::from_rgb(160, 240, 180),
     shadow: Color32::from_black_alpha(90),
     chrome: None,
+    cards: None,
+};
+
+/// Spangled's cards around views of data (the Spike Viewer's tetrodes, the Alarm Viewer's alarms) are Old Glory
+/// Blue, with white text.
+const SPANGLED_CARDS: Colours = Colours {
+    dark: true,
+    background: Color32::from_rgb(10, 49, 97),
+    surface_sunken: Color32::from_rgb(6, 32, 66),
+    surface: Color32::from_rgb(10, 49, 97),
+    surface_raised: Color32::from_rgb(10, 49, 97),
+    grid: Color32::from_rgb(40, 80, 130),
+    border: Color32::from_rgb(10, 49, 97),
+    divider: Color32::from_rgb(70, 105, 155),
+    text_primary: Color32::WHITE,
+    text_secondary: Color32::from_rgb(190, 206, 232),
+    text_disabled: Color32::from_rgb(120, 145, 185),
+    control: Color32::from_rgb(26, 70, 126),
+    control_hovered: Color32::from_rgb(44, 92, 154),
+    control_pressed: Color32::from_rgb(6, 36, 76),
+    accent: Color32::WHITE,
+    on_accent: Color32::from_rgb(10, 49, 97),
+    warning: Color32::from_rgb(255, 206, 90),
+    error: Color32::from_rgb(255, 150, 170),
+    success: Color32::from_rgb(140, 230, 170),
+    shadow: Color32::from_black_alpha(60),
+    chrome: None,
+    cards: None,
 };
 
 /// Song Contest's panels are the European flag's blue, edged in its stars' gold, with gold for what stands out. Views
@@ -165,4 +213,5 @@ const SONG_CONTEST_COLOURS: Colours = Colours {
     success: Color32::from_rgb(110, 230, 170),
     shadow: Color32::from_black_alpha(110),
     chrome: None,
+    cards: None,
 };

@@ -133,4 +133,11 @@ Double-click one to edit it. Its settings open in a pane beside the graph.
 ![The graph in the light theme](../../tests/snapshots/graph_light.png)
 
 The toolbar's theme button switches between dark and light. For fun, there's also Red Envelope (red and gold), Spangled
-(red, white and blue) and Song Contest (the European flag's blue and gold).
+(red, white and blue, with blue cards around the Spike Viewer's tetrodes and the Alarm Viewer's alarms) and Song
+Contest (the European flag's blue and gold).
+
+Each theme has a picture in the home pane's bottom-right corner, behind its buttons: a winking mouse for dark and light,
+福 (good fortune) for Red Envelope, the flag for Spangled, and Europe's Nobel Prizes in Neuroscience for Song Contest.
+It's left out while the buttons would cover much of it.
+
+![Spangled](../../tests/snapshots/theme_spangled.png)

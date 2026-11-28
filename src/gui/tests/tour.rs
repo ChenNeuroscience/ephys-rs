@@ -60,8 +60,8 @@ fn caption_ui(ui: &egui::Ui) {
 struct Fake(Child);
 
 impl Fake {
-    /// This runs `script`, from `synthetic_streams`, on a free port, and returns the source, and the address to connect
-    /// to.
+    /// This runs `script`, from `synthetic_streams`, on a free port, and returns the source, once it's listening, and
+    /// the address to connect to.
     fn start(script: &str) -> (Self, String) {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let script = format!("{}/synthetic_streams/{script}", env!("CARGO_MANIFEST_DIR"));
@@ -70,7 +70,15 @@ impl Fake {
             .stdout(Stdio::null())
             .spawn()
             .expect("run python3");
-        (Fake(child), format!("127.0.0.1:{port}"))
+        // The board works out its signals before it listens, which takes a few seconds.
+        let address = format!("127.0.0.1:{port}");
+        for _ in 0..600 {
+            if std::net::TcpStream::connect(&address).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        (Fake(child), address)
     }
 }
 
@@ -335,6 +343,19 @@ fn make_tour() {
     tour.app().paste = None;
     tour.app().layout.close(detector);
     tour.app().selection.clear();
+
+    // A quick action in the editor: the VR computer's, swapping its positions in for the camera's.
+    let vr = tour.app().quick_actions.entries.iter().position(|e| e.action.name == "Use VR computer").unwrap();
+    tour.app().quick_action_request(&ctx, quick_actions::Request::Edit(vr));
+    tour.harness.run_steps(3);
+    let editor = tour.app().quick_action_editor.as_mut().unwrap();
+    let tracker = editor.role_named("Tracker View");
+    editor.select_edge_into(tracker);
+    tour.park_pointer();
+    tour.wait(1.0);
+    tour.shot("Repeatable graph edits, as your own quick actions");
+    tour.app().quick_action_editor = None;
+    tour.harness.run_steps(3);
 
     // Annotations, and a theme.
     let pos = tour.app().graph.get(detector).unwrap().pos;

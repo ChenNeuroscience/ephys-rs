@@ -186,7 +186,7 @@ const INSPECTOR: f32 = 330.0;
 
 /// The editor's title bar links to the user guide's help on quick actions, as the repository has it.
 const HELP: &str =
-    "https://github.com/ChenNeuroscience/ephys-rs/blob/main/docs/user/basic-mode.md#your-own-quick-actions";
+    "https://github.com/ChenNeuroscience/ephys-rs/blob/main/docs/user/quick-actions.md";
 
 /// The inspector's divider can be grabbed this far either side of it.
 const GRAB: f32 = 4.0;

@@ -4,9 +4,9 @@ How to use ephys-rs: setting up a rig, watching what's coming in, and recording 
 see the [developer docs](../README.md).
 
 > [!NOTE]
-> The pictures here are of the Chen lab's build, [chen-neuro](../../examples/chen-neuro), running on synthetic data. Your
-> lab's build may name things differently, and offer other quick actions, node types and ways of naming recordings. Only
-> what comes with ephys-rs itself is described here. The pictures are the ones the tests check the GUI against, so they
+> The pictures here are of the Chen lab's build, [chen-neuro](../../examples/chen-neuro), running on synthetic data,
+> with the lab's quick actions imported. If your lab has [a build of its own](quick-actions.md#do-you-need-a-build-of-your-own),
+> it may offer other node types and ways of naming recordings. Only what comes with ephys-rs itself is described here. The pictures are the ones the tests check the GUI against, so they
 > show it as it is now.
 
 ## Two ways to work
@@ -14,8 +14,8 @@ see the [developer docs](../README.md).
 ephys-rs has two modes, switched with the toolbar's home and graph buttons:
 
 - **[Basic mode](basic-mode.md)** is for running experiments. It shows the viewers (spikes, LFP, tracking...) as large
-  buttons, and offers *quick actions*: ready-made setups, such as chen-neuro's "Standard LTX graph". You don't need to know
-  about the graph to use it.
+  buttons, and offers *quick actions*: ready-made changes to the setup, such as chen-neuro's "Standard LTX graph",
+  which you can make your own. You don't need to know about the graph to use it.
 - **[Advanced mode](graph.md)** shows the *graph*: boxes (nodes) for each source, processing step, viewer and writer,
   and the wires (edges) between them. It's where you build or change a setup, and where everything can be adjusted.
 
@@ -26,6 +26,7 @@ The same setup runs either way: basic mode is just a simpler view of it.
 - [The main window](main-window.md): the toolbar, playing and recording, where recordings go, settings, and what to do
   when something goes wrong.
 - [Basic mode](basic-mode.md): quick actions, and opening the viewers.
+- [Quick actions](quick-actions.md): using them, making your own in the editor, and sharing them.
 - [The graph](graph.md): nodes, ports and edges; adding and connecting nodes; settings edges; disabling; copying
   settings; windows; and notes on the canvas.
 - Components, by what they're for:

@@ -557,15 +557,17 @@ impl SpikeViewer {
                 let count = display.map_or(0, |d| d.count[i]);
                 let total = display.map(|d| d.total[i]);
                 let card = Rect::from_min_size(min, tile);
-                painter.rect(card, 6.0, theme.surface_raised, Stroke::new(1.0, theme.border), egui::StrokeKind::Inside);
+                // The card's in the cards' colours, its plots in the pane's.
+                let cards = theme.cards();
+                painter.rect(card, 6.0, cards.surface_raised, Stroke::new(1.0, cards.border), egui::StrokeKind::Inside);
                 let title_y = min.y + header / 2.0;
                 let title = group_title(kind, group, stream.group_channels(group as u32));
                 let left = egui::pos2(min.x + pad + 2.0, title_y);
-                painter.text(left, Align2::LEFT_CENTER, title, FontId::proportional(13.0), theme.text_primary);
+                painter.text(left, Align2::LEFT_CENTER, title, FontId::proportional(13.0), cards.text_primary);
                 if let Some(total) = total {
                     let right = egui::pos2(card.right() - pad - 2.0, title_y);
                     let spikes = format!("{total} spikes");
-                    painter.text(right, Align2::RIGHT_CENTER, spikes, FontId::monospace(10.0), theme.text_secondary);
+                    painter.text(right, Align2::RIGHT_CENTER, spikes, FontId::monospace(10.0), cards.text_secondary);
                 }
                 for (c, channel) in stream.group_channels(group as u32).enumerate() {
                     let channel = channel as usize;

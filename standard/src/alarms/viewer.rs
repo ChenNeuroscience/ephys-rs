@@ -584,6 +584,8 @@ fn row(
     locked: bool,
     sounding: &mut Vec<u32>,
 ) {
+    // The card, and what's on it, are in the cards' colours.
+    let theme = theme.cards();
     let source = alarm.kind.source();
     let connected = stream.items(source) > 0;
     let period = alarm.period();
@@ -608,6 +610,7 @@ fn row(
         .corner_radius(CornerRadius::same(4))
         .inner_margin(8)
         .show(ui, |ui| {
+            *ui.visuals_mut() = theme.visuals();
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (id, name) = (alarm.id, alarm.kind.name());

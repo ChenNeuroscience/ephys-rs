@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke};
+use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke};
 
 use super::Event;
 use super::actions::Action;
@@ -17,6 +17,31 @@ use super::quick_actions::Entry;
 use super::style;
 use crate::engine::{Category, EdgeTypesEnum, Graph, NodeId, NodesEnum, Resolved};
 use crate::theme::Colours;
+
+/// The theme's picture is at most this big, in points, and at most this much of the pane's width or height.
+const IMAGE_SIZE: f32 = 360.0;
+const IMAGE_SHARE: f32 = 0.7;
+
+/// The picture's left out while the cards cover this much of it, or more.
+const IMAGE_MOST_COVERED: f32 = 0.2;
+
+/// The theme's picture goes in the `pane`'s bottom-right corner, in the place kept for it (`behind`, kept before the
+/// cards were drawn, so it's behind them), unless the `cards` cover too much of it.
+fn corner_image(ui: &egui::Ui, png: &'static [u8], pane: Rect, cards: &[Rect], behind: egui::layers::ShapeIdx) {
+    // Each theme's picture is a texture of its own, named by where it is.
+    let name = format!("home image {:p}", png.as_ptr());
+    let Some(texture) = super::dialog::texture(ui.ctx(), &name, png) else { return };
+    let side = IMAGE_SIZE.min(pane.width() * IMAGE_SHARE).min(pane.height() * IMAGE_SHARE);
+    let aspect = texture.aspect_ratio();
+    let rect = Rect::from_min_max(pane.max - egui::vec2(side * aspect, side), pane.max);
+    // The cards don't overlap each other, so what they cover adds up.
+    let covered: f32 = cards.iter().map(|card| card.intersect(rect)).filter(|r| r.is_positive()).map(|r| r.area()).sum();
+    if covered >= IMAGE_MOST_COVERED * rect.area() {
+        return;
+    }
+    let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    ui.painter().set(behind, egui::Shape::image(texture.id(), rect, uv, Color32::WHITE));
+}
 
 /// The cards are at most this wide.
 const WIDTH: f32 = 560.0;
@@ -37,8 +62,14 @@ pub fn show<N: NodesEnum>(
     locked: bool,
     // In advanced mode, the quick actions can be managed from here, and the graph's in a pane of its own.
     advanced: bool,
+    // The theme's picture, for the pane's corner (see `Theme::home_image`).
+    image: Option<&'static [u8]>,
     events: &mut Vec<Event>,
 ) {
+    // The picture's drawn behind the cards, once it's known where they are.
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let pane = ui.max_rect();
+    let mut cards = Vec::new();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 16)).show(ui, |ui| {
             ui.set_max_width(WIDTH.min(ui.available_width()));
@@ -120,6 +151,7 @@ pub fn show<N: NodesEnum>(
                             card(ui, colours, colour, label, &detail, detail_colour)
                         })
                         .inner;
+                    cards.push(card.rect);
                     let tip = if open { "Its window's open" } else { "Open its window beside this view" };
                     let card = card.on_hover_text(format!("{tip} (right-click to hide this node from here)"));
                     if card.clicked() {
@@ -167,6 +199,7 @@ pub fn show<N: NodesEnum>(
                         &action.description,
                         colours.text_secondary,
                     );
+                    cards.push(card.rect);
                     if card.on_disabled_hover_text("Not while recording").clicked() {
                         events.push(Event::QuickAction(index));
                     }
@@ -175,6 +208,9 @@ pub fn show<N: NodesEnum>(
             }
         });
     });
+    if let Some(png) = image {
+        corner_image(ui, png, pane, &cards, behind);
+    }
 }
 
 /// The basic view shows each component as a large, clickable card: a stripe of `colour` at the left, a title and a line

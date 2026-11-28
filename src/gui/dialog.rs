@@ -9,7 +9,8 @@ const ROUNDING: u8 = 8;
 /// A dialog leaves this much room between its edge and what's in it.
 const PAD: i8 = 16;
 
-/// Dialogs show images as textures: this gives `png` as one, called `name`, made the first time it's asked for.
+/// Dialogs (and the home pane) show images as textures: this gives `png` as one, called `name`, made the first time
+/// it's asked for.
 pub fn texture(ctx: &egui::Context, name: &str, png: &[u8]) -> Option<TextureHandle> {
     let id = egui::Id::unique(("dialog texture", name));
     if let Some(texture) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {

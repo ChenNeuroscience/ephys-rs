@@ -1842,6 +1842,7 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
                 annotations: &mut self.annotations,
                 resolved: &resolved,
                 colours,
+                home_image: self.themes[self.theme].home_image,
                 runner: self.runner.as_ref(),
                 shared: shared.as_deref(),
                 ui_states: &self.ui_states,
@@ -3609,6 +3610,38 @@ mod tests {
         harness.run_steps(2);
         assert!(!harness.state().layout.is_shown(Pane::Graph), "closed with advanced mode");
         assert!(harness.query_by_label("Manage quick actions").is_none());
+    }
+
+    /// The themes for fun, each with its picture in the home pane's corner, and Spangled's cards (the Spike Viewer's
+    /// tetrodes, the Alarm Viewer's alarms) blue.
+    #[test]
+    fn the_themes_for_fun() {
+        let app = TestApp::new(THEMES).with_quick_actions(crate::components::quick_actions::QUICK_ACTIONS);
+        let (renderer, gpu) = super::gpu::test_renderer();
+        let mut harness = Harness::builder().with_size([1400.0, 920.0]).renderer(renderer).build_ui_state(run_app, app);
+        super::gpu::install(&harness.ctx, &gpu);
+        harness.run_steps(3);
+        let ctx = harness.ctx.clone();
+        let fun = || THEMES.iter().enumerate().skip(2);
+        let name = |theme: &Theme| theme.name.to_lowercase().replace(' ', "_");
+        // The picture, with nothing in front of it.
+        for (index, theme) in fun() {
+            harness.state_mut().theme = index;
+            theme.apply(&ctx);
+            harness.run_steps(3);
+            harness.snapshot(format!("theme_{}_home", name(theme)));
+        }
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Standard LTX graph v0.5").click();
+        harness.run_steps(3);
+        let alarms = node_named(harness.state(), "Alarm Viewer");
+        harness.state_mut().layout.show(Pane::Node(alarms));
+        harness.state_mut().layout.show(Pane::Home);
+        for (index, theme) in fun() {
+            harness.state_mut().theme = index;
+            theme.apply(&ctx);
+            harness.run_steps(3);
+            harness.snapshot(format!("theme_{}", name(theme)));
+        }
     }
 
     #[test]

@@ -9,6 +9,9 @@ use eframe::egui::{self, Color32, Shadow, Stroke};
 pub struct Theme {
     pub name: &'static str,
     pub colours: Colours,
+    /// A theme can have a picture (a PNG) in the home pane's bottom-right corner, behind what's there. The picture
+    /// fills its corner, fading out towards the top left, to nothing at its edges.
+    pub home_image: Option<&'static [u8]>,
 }
 
 impl Theme {
@@ -64,12 +67,20 @@ pub struct Colours {
     /// The chrome (the menu bar, toolbar and status bar around the panes) can have colours of its own, a whole set
     /// of them, as it can be dark where the panes are light. With none, the chrome has the panes' colours.
     pub chrome: Option<&'static Colours>,
+    /// The cards around views of data (the Spike Viewer's tetrodes, the Alarm Viewer's alarms) can have colours of
+    /// their own, as Spangled's are blue where its panes are white. With none, the cards have these colours.
+    pub cards: Option<&'static Colours>,
 }
 
 impl Colours {
     /// The chrome's colours are its own, if the theme gives it some, or else these.
     pub fn chrome(&'static self) -> &'static Colours {
         self.chrome.unwrap_or(self)
+    }
+
+    /// The cards' colours are their own, if the theme gives them some, or else these.
+    pub fn cards(&self) -> &Colours {
+        self.cards.unwrap_or(self)
     }
 
     /// egui's widgets draw with its visuals, which this gives in the theme's colours.
