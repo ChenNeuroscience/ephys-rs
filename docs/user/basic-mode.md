@@ -31,6 +31,22 @@ for example, swaps the camera for positions from a VR computer. Each can be undo
 
 Then use **Play** and **Record** in the toolbar, as in [a typical session](README.md#a-typical-session).
 
+## Your own quick actions
+
+You can make your own quick actions, and choose which are offered, in Settings › Quick actions. **New…** makes one
+from the setup as it is (or from the nodes selected). The editor shows its nodes as a graph, much as advanced mode
+does, with a note under each saying what it does; select one to change that, or delete it with the bin at the top
+right (or Delete or Backspace). With nothing selected, it says how the quick action compares with the open graph (the setup open in the
+app, which the editor always calls that), and can add what's missing from it. Some choices
+are taken from the open graph (a node's settings, where its window goes, the base directory's mode): beside each,
+an orange square means as saved in the quick action, and a green dot as in the open graph. They can't be edited
+in the editor, but clicking the mark adopts the open graph's setting. **Help** in the editor's title bar opens this page.
+
+Quick actions are files, so you can share them by copying the files (the folder icon opens their folder) and using
+**Import…** on another computer. The lab's quick actions come in the release's zip, in its "Quick actions" folder,
+to import. Until there are some, the home pane links to managing them, and to building a graph from scratch in
+advanced mode.
+
 ## What basic mode leaves out
 
 In basic mode, windows don't have the buttons that change the graph (deleting a node, disabling it, or choosing what

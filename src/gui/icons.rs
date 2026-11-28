@@ -56,6 +56,8 @@ pub enum Icon {
     Settings,
     /// The button that turns a signal upside down shows a spike, and under the line, its reflection.
     Invert,
+    /// The button that edits something shows a pencil.
+    Edit,
 }
 
 const PAPER: Color32 = Color32::from_gray(246);
@@ -187,12 +189,11 @@ impl Icon {
                 page(painter, &p, 5.0, 2.0, fade(PAPER), line);
             }
             Icon::Paste => {
-                let board = Color32::from_rgb(178, 132, 82);
-                painter.rect(r(2.5, 2.0, 13.5, 15.0), 1.5 * s, fade(board), line, StrokeKind::Middle);
-                painter.rect(r(4.5, 4.5, 11.5, 13.5), 0.5 * s, fade(PAPER), Stroke::NONE, StrokeKind::Middle);
-                painter.rect(r(5.5, 0.8, 10.5, 3.6), 1.0 * s, fade(Color32::from_gray(140)), line, StrokeKind::Middle);
-                for y in [7.0, 9.0, 11.0] {
-                    painter.line_segment([p(6.0, y), p(10.0, y)], Stroke::new(0.8 * s, fade(Color32::from_gray(120))));
+                // A clipboard, in paper and ink as Copy's pages are: the board, its clip, and lines of writing.
+                painter.rect(r(2.5, 2.0, 13.5, 15.0), 1.5 * s, fade(PAPER), line, StrokeKind::Middle);
+                painter.rect(r(5.5, 0.8, 10.5, 3.6), 1.0 * s, fade(PAPER), line, StrokeKind::Middle);
+                for y in [7.0, 9.5, 12.0] {
+                    painter.line_segment([p(5.5, y), p(10.5, y)], Stroke::new(0.9 * s, ink));
                 }
             }
             Icon::Graph => {
@@ -290,6 +291,20 @@ impl Icon {
                     .add(Shape::line(vec![p(2.0, 8.0), p(5.0, 8.0), p(8.0, 1.5), p(11.0, 8.0), p(14.0, 8.0)], spike));
                 let reflection = Stroke::new(1.2 * s, ink.gamma_multiply(0.45));
                 painter.add(Shape::line(vec![p(5.0, 8.0), p(8.0, 14.5), p(11.0, 8.0)], reflection));
+            }
+            Icon::Edit => {
+                // A pencil, writing down to the left, in outline: its body, the band by its eraser, and its tip.
+                let stroke = Stroke::new(1.4 * s, ink);
+                let along = vec2(1.0, -1.0).normalized();
+                let across = vec2(1.0, 1.0).normalized() * 2.0 * s;
+                let tip = p(2.0, 14.0);
+                let wood = tip + along * 4.0 * s;
+                let end = p(14.0, 2.0);
+                let band = end - along * 3.0 * s;
+                let corners = [wood - across, end - across, end + across, wood + across];
+                painter.add(Shape::closed_line(corners.to_vec(), stroke));
+                painter.line_segment([band - across, band + across], stroke);
+                painter.add(Shape::line(vec![wood - across, tip, wood + across], stroke));
             }
             Icon::ActualSize => {
                 painter.circle(p(6.5, 6.5), 4.5 * s, fade(PAPER), line);

@@ -6,9 +6,11 @@
 //! Where a pane goes when it's first opened is up to the code opening it, using the helpers here (which quick actions
 //! use too, on a copy of the layout: see `crate::quick_action`):
 //!
-//! - A node's window takes a step towards the default layout (see `Arrangement::default_layout`): with one group
-//!   showing, it's a new column on the right; with two, the second is split, it below; after that, it's a tab in the
-//!   largest group other than the one it was opened from (see `place`).
+//! - A node's window takes a step towards the default layout: with one group showing, it's a new column on the right;
+//!   with two, the second is split, it below; after that, it's a tab in the largest group other than the one it was
+//!   opened from (see `place`).
+//! - A quick action can put windows where they were, cutting the layout to fit (see `crate::quick_action::exact`),
+//!   leaving groups empty for a while, each with a placeholder (`Pane::Empty`).
 //! - The dev tools are a tab in the largest group.
 //! - The annotation pane is a tab in the group beside home (on its right, or failing that its left), or failing that
 //!   a new column on its right.
@@ -30,23 +32,30 @@ use crate::engine::{Graph, NodeId, NodesEnum};
 /// A pane in the layout shows one of these.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Pane {
-    /// The home pane shows the basic view, or the graph (see `Mode`).
+    /// The home pane shows the basic view: the components, and the quick actions.
     Home,
+    /// The graph pane shows the graph, to build and change node by node. It's there only in advanced mode (see
+    /// `Layout::set_mode`), and can't be closed by hand.
+    Graph,
     DevTools,
     /// The annotation pane shows the selected annotation's settings, while an annotation's selected.
     Annotation,
     /// A node's window shows its view, or its settings.
     Node(NodeId),
+    /// A group of tabs with nothing in it has this, while a quick action places windows exactly (see
+    /// `crate::quick_action::exact`), as a placeholder for what goes there. It's never drawn: those left are closed first
+    /// (`Layout::close_empty`).
+    Empty,
 }
 
-/// The app is in basic or advanced mode, which decides what the home pane shows, and what panes offer (each pane
+/// The app is in basic or advanced mode, which decides whether there's a graph pane, and what panes offer (each pane
 /// decides: see `UiContext::advanced`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Mode {
     /// Basic mode shows the viewers, large, and quick actions: for most people, most of the time.
     #[default]
     Basic,
-    /// Advanced mode shows the graph, to build and change it node by node, and each pane's settings.
+    /// Advanced mode adds the graph pane, to build and change the graph node by node, and shows each pane's settings.
     Advanced,
 }
 
@@ -99,10 +108,13 @@ impl Default for Layout {
 }
 
 /// Before the layout's been drawn, the layout takes the window to be this size.
-const TYPICAL: egui::Vec2 = vec2(1400.0, 800.0);
+pub(crate) const TYPICAL: egui::Vec2 = vec2(1400.0, 800.0);
+
+/// No pane (or group of them) can be dragged narrower or shorter than this (see `crate::gui::docking`).
+pub const MIN_PANE: f32 = 300.0;
 
 impl Layout {
-    fn tile(&self, pane: Pane) -> Option<TileId> {
+    pub(crate) fn tile(&self, pane: Pane) -> Option<TileId> {
         self.tree.tiles.find_pane(&pane)
     }
 
@@ -210,6 +222,30 @@ impl Layout {
         self.show(pane);
     }
 
+    /// The app changes mode with this. Into advanced mode, the graph pane's brought to the front (the first time, as a
+    /// tab in the largest group); out of it, the graph pane's taken out of the layout, and home brought to the front.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        let pane = Pane::Graph;
+        match mode {
+            Mode::Advanced => {
+                if self.tile(pane).is_none() {
+                    match self.largest_group(&[]) {
+                        Some(group) => self.add_tab(group, pane),
+                        None => self.as_root(pane),
+                    }
+                }
+                self.show(pane);
+            }
+            Mode::Basic => {
+                if let Some(tile) = self.tile(pane) {
+                    self.tree.remove_recursively(tile);
+                }
+                self.show(Pane::Home);
+            }
+        }
+    }
+
     /// The app shows a docked pane with this, bringing its tab to the front.
     pub fn show(&mut self, pane: Pane) {
         let Some(tile) = self.tile(pane) else { return };
@@ -268,11 +304,16 @@ impl Layout {
 
     // Placing panes.
 
-    /// A pane opened for the first time goes in the layout here, a step towards the default layout (see
-    /// `Arrangement::default_layout`): with one group showing, in a new column on its right, taking two thirds of the
-    /// width; with two, below the second (the rightmost), taking a third of its height; after that, as a tab in the
-    /// largest group, other than the one it's opened from (`from`'s), if it's opened from a pane.
+    /// A pane opened for the first time goes in the layout here. With a group left empty for it (see
+    /// `Pane::Empty`), there, the largest; otherwise, a step towards the default layout (a column a third of the
+    /// width on the left, the full height; on the right, one group above another, two thirds and a third of the
+    /// height): with one group showing, in a new column on its right, taking two thirds of the width; with two, below
+    /// the second (the rightmost), taking a third of its height; after that, as a tab in the largest group, other than
+    /// the one it's opened from (`from`'s), if it's opened from a pane.
     pub fn place(&mut self, pane: Pane, from: Option<Pane>) {
+        if let Some(group) = self.empty_group() {
+            return self.add_tab(group, pane);
+        }
         let rects = self.rects();
         let groups = self.groups_in(&rects);
         match groups.as_slice() {
@@ -318,10 +359,26 @@ impl Layout {
     /// The largest group of tabs showing (as laid out: see `rects`), other than `except`: of two as large, the first
     /// made.
     pub fn largest_group(&self, except: &[TileId]) -> Option<TileId> {
+        self.group_with_most(except, Rect::area)
+    }
+
+    /// The widest group of tabs showing, as `largest_group` finds the largest.
+    pub fn widest_group(&self, except: &[TileId]) -> Option<TileId> {
+        self.group_with_most(except, Rect::width)
+    }
+
+    /// The tallest group of tabs showing, as `largest_group` finds the largest.
+    pub fn tallest_group(&self, except: &[TileId]) -> Option<TileId> {
+        self.group_with_most(except, Rect::height)
+    }
+
+    /// The group of tabs showing (as laid out: see `rects`), other than `except`, with the most of `measure` (its area,
+    /// say): of two with as much, the first made.
+    fn group_with_most(&self, except: &[TileId], measure: fn(&Rect) -> f32) -> Option<TileId> {
         let rects = self.rects();
         let groups = self.groups_in(&rects);
-        let area = |tile: &TileId| rects.get(tile).map_or(0.0, |r| r.area());
-        groups.into_iter().filter(|g| !except.contains(g)).rev().max_by(|a, b| area(a).total_cmp(&area(b)))
+        let size = |tile: &TileId| rects.get(tile).map_or(0.0, measure);
+        groups.into_iter().filter(|g| !except.contains(g)).rev().max_by(|a, b| size(a).total_cmp(&size(b)))
     }
 
     /// The group of tabs beside `group` (as laid out: see `rects`): on its right, or failing that its left, the one
@@ -345,12 +402,26 @@ impl Layout {
         side(true).or_else(|| side(false))
     }
 
-    /// This adds `pane` as a tab of `group`.
+    /// This adds `pane` as a tab of `group`, in place of its placeholder, if it has one (see `Pane::Empty`).
     pub fn add_tab(&mut self, group: TileId, pane: Pane) {
         let tile = self.tree.tiles.insert_pane(pane);
+        let placeholders: Vec<TileId> = match self.tree.tiles.get(group) {
+            Some(Tile::Container(container)) => (container.children().copied())
+                .filter(|c| matches!(self.tree.tiles.get(*c), Some(Tile::Pane(Pane::Empty))))
+                .collect(),
+            _ => Vec::new(),
+        };
         match self.tree.tiles.get_mut(group) {
             Some(Tile::Container(container)) => container.add_child(tile),
             _ => self.tree.root = Some(self.tree.tiles.insert_tab_tile(vec![tile])),
+        }
+        for placeholder in &placeholders {
+            self.tree.remove_recursively(*placeholder);
+        }
+        if !placeholders.is_empty()
+            && let Some(Tile::Container(Container::Tabs(tabs))) = self.tree.tiles.get_mut(group)
+        {
+            tabs.set_active(tile);
         }
     }
 
@@ -437,31 +508,23 @@ impl Layout {
         }
     }
 
-    // Arranging it all.
-
-    /// Arranging replaces the layout with `arrangement`, its windows docked and shown (those floating docked), and the
-    /// panes docked before that it doesn't place where it says (see `Tab::Others`).
-    pub fn arrange(&mut self, arrangement: &Arrangement) {
-        let placed = |pane: Pane| match pane {
-            Pane::Home => arrangement.places(Tab::Home),
-            Pane::Node(id) => arrangement.places(Tab::Window(id)),
+    /// The largest group showing with nothing in it but a placeholder (see `Pane::Empty`), if any.
+    fn empty_group(&self) -> Option<TileId> {
+        let rects = self.rects();
+        let tiles = &self.tree.tiles;
+        let empty = |group: &TileId| match tiles.get(*group) {
+            Some(Tile::Container(Container::Tabs(tabs))) => (tabs.children.iter())
+                .filter(|c| tiles.is_visible(**c))
+                .all(|c| matches!(tiles.get(*c), Some(Tile::Pane(Pane::Empty)))),
             _ => false,
         };
-        let others: Vec<(Pane, bool)> = self.panes_in_order().into_iter().filter(|(pane, _)| !placed(*pane)).collect();
-        let mut tiles = Tiles::default();
-        let root = build(&mut tiles, arrangement, &others);
-        self.tree = Tree::new(self.tree.id(), root, tiles);
-        for (pane, shown) in others {
-            if !shown && let Some(tile) = self.tile(pane) {
-                self.tree.tiles.set_visible(tile, false);
-            }
-        }
-        self.floating.retain(|id| !arrangement.places(Tab::Window(*id)));
+        let area = |group: &TileId| rects.get(group).map_or(0.0, Rect::area);
+        (self.groups_in(&rects).into_iter().filter(empty).rev()).max_by(|a, b| area(a).total_cmp(&area(b)))
     }
 
     /// The docked panes, in the order they're laid out (left to right, top to bottom, tab by tab), and whether each is
     /// shown.
-    fn panes_in_order(&self) -> Vec<(Pane, bool)> {
+    pub(crate) fn panes_in_order(&self) -> Vec<(Pane, bool)> {
         let tiles = &self.tree.tiles;
         let mut panes = Vec::new();
         let mut stack: Vec<(TileId, bool)> = self.tree.root.map(|r| (r, true)).into_iter().collect();
@@ -487,92 +550,6 @@ impl Layout {
         match self.tree.tiles.get(group) {
             Some(Tile::Container(Container::Tabs(tabs))) => Some((group, tabs.active == Some(tile))),
             _ => None,
-        }
-    }
-}
-
-/// Quick actions arrange the panes as rows and columns of groups of tabs.
-pub enum Arrangement {
-    /// A row has its parts side by side, left to right, each with its share of the width.
-    Row(Vec<(f32, Arrangement)>),
-    /// A column has its parts one above another, top to bottom, each with its share of the height.
-    Column(Vec<(f32, Arrangement)>),
-    /// A group of tabs has the one at `active` in front.
-    Tabs { tabs: Vec<Tab>, active: usize },
-}
-
-/// An arrangement's tabs are each one of these.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab {
-    Home,
-    /// A node's window.
-    Window(NodeId),
-    /// The panes docked before that aren't put elsewhere go here, each as a tab (those hidden staying hidden). Without
-    /// this, they're closed.
-    Others,
-}
-
-impl Arrangement {
-    /// The default layout has a column the full height on the left, a third of the width; and on the right, one above
-    /// another, `top` (two thirds of the height) and `bottom`. Windows opened take steps towards it (see
-    /// `Layout::place`).
-    pub fn default_layout(left: Arrangement, top: Arrangement, bottom: Arrangement) -> Arrangement {
-        Arrangement::Row(vec![
-            (1.0 / 3.0, left),
-            (2.0 / 3.0, Arrangement::Column(vec![(2.0 / 3.0, top), (1.0 / 3.0, bottom)])),
-        ])
-    }
-
-    /// A group of tabs, the first in front.
-    pub fn tabs(tabs: Vec<Tab>) -> Arrangement {
-        Arrangement::Tabs { tabs, active: 0 }
-    }
-
-    /// This says whether the arrangement has `tab`.
-    pub fn places(&self, tab: Tab) -> bool {
-        match self {
-            Arrangement::Row(parts) | Arrangement::Column(parts) => parts.iter().any(|(_, part)| part.places(tab)),
-            Arrangement::Tabs { tabs, .. } => tabs.contains(&tab),
-        }
-    }
-}
-
-/// Arranging puts `arrangement` in `tiles` with this, returning its top tile; `others` go where it says.
-fn build(tiles: &mut Tiles<Pane>, arrangement: &Arrangement, others: &[(Pane, bool)]) -> TileId {
-    match arrangement {
-        Arrangement::Row(parts) | Arrangement::Column(parts) => {
-            let dir =
-                if matches!(arrangement, Arrangement::Row(_)) { LinearDir::Horizontal } else { LinearDir::Vertical };
-            let children: Vec<(TileId, f32)> =
-                parts.iter().map(|(share, part)| (build(tiles, part, others), *share)).collect();
-            let mut linear = Linear::new(dir, children.iter().map(|c| c.0).collect());
-            for (child, share) in children {
-                linear.shares.set_share(child, share);
-            }
-            tiles.insert_container(linear)
-        }
-        Arrangement::Tabs { tabs, active } => {
-            let mut children = Vec::new();
-            let mut front = None;
-            for (index, tab) in tabs.iter().enumerate() {
-                let panes: Vec<Pane> = match tab {
-                    Tab::Home => vec![Pane::Home],
-                    Tab::Window(id) => vec![Pane::Node(*id)],
-                    Tab::Others => others.iter().map(|o| o.0).collect(),
-                };
-                for pane in panes {
-                    let tile = tiles.insert_pane(pane);
-                    if index == *active && front.is_none() {
-                        front = Some(tile);
-                    }
-                    children.push(tile);
-                }
-            }
-            let mut container = egui_tiles::Tabs::new(children);
-            if let Some(front) = front {
-                container.set_active(front);
-            }
-            tiles.insert_container(container)
         }
     }
 }

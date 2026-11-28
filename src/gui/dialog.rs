@@ -33,16 +33,45 @@ pub fn show(
     body: impl FnOnce(&mut egui::Ui),
     footer: impl FnOnce(&mut egui::Ui),
 ) -> bool {
+    show_with(ctx, title, None, width, colours, Margin::symmetric(PAD, 14), body, footer)
+}
+
+/// The app shows a dialog with this when the dialog's body fills it edge to edge, from its title bar to its footer:
+/// the body's `width` wide, with no margins, and a link to its `help` (a web page) at the right of its title bar.
+pub fn show_edge_to_edge(
+    ctx: &egui::Context,
+    title: &str,
+    help: &str,
+    width: f32,
+    colours: &Colours,
+    body: impl FnOnce(&mut egui::Ui),
+    footer: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    show_with(ctx, title, Some(help), width, colours, Margin::ZERO, body, footer)
+}
+
+/// A dialog, with `margin` around its body, and a link to its `help`, if it has any.
+#[allow(clippy::too_many_arguments)]
+fn show_with(
+    ctx: &egui::Context,
+    title: &str,
+    help: Option<&str>,
+    width: f32,
+    colours: &Colours,
+    margin: Margin,
+    body: impl FnOnce(&mut egui::Ui),
+    footer: impl FnOnce(&mut egui::Ui),
+) -> bool {
     let frame = Frame::popup(&ctx.global_style()).inner_margin(0).corner_radius(ROUNDING);
     let inner = width - 2.0 * f32::from(PAD);
     let modal = egui::Modal::new(egui::Id::unique(title)).frame(frame).show(ctx, |ui| {
         ui.set_width(width);
         let spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
-        title_bar(ui, title, inner, colours);
+        title_bar(ui, title, help, inner, colours);
         ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), (1.0, colours.divider));
-        Frame::new().inner_margin(Margin::symmetric(PAD, 14)).show(ui, |ui| {
-            ui.set_width(inner);
+        Frame::new().inner_margin(margin).show(ui, |ui| {
+            ui.set_width(width - margin.sum().x);
             ui.spacing_mut().item_spacing = spacing;
             body(ui);
         });
@@ -58,8 +87,8 @@ pub fn show(
     modal.should_close()
 }
 
-/// A dialog's title bar has the program's icon and `title`.
-fn title_bar(ui: &mut egui::Ui, title: &str, width: f32, colours: &Colours) {
+/// A dialog's title bar has the program's icon and `title`, and at its right, a link to its `help`, if it has any.
+fn title_bar(ui: &mut egui::Ui, title: &str, help: Option<&str>, width: f32, colours: &Colours) {
     let top = CornerRadius { nw: ROUNDING, ne: ROUNDING, sw: 0, se: 0 };
     let frame = Frame::new().fill(colours.surface_raised).corner_radius(top);
     frame.inner_margin(Margin::symmetric(PAD, 10)).show(ui, |ui| {
@@ -70,6 +99,9 @@ fn title_bar(ui: &mut egui::Ui, title: &str, width: f32, colours: &Colours) {
                 ui.add(egui::Image::new(&icon).fit_to_exact_size(vec2(22.0, 22.0)));
             }
             ui.label(RichText::new(title).size(15.0).color(colours.text_primary));
+            if let Some(help) = help {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.hyperlink_to("Help", help));
+            }
         });
     });
 }
