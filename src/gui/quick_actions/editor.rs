@@ -185,8 +185,7 @@ fn set_edge_rule(rules: &mut Vec<(Edge, EdgeRule)>, edge: Edge, rule: EdgeRule) 
 const INSPECTOR: f32 = 330.0;
 
 /// The editor's title bar links to the user guide's help on quick actions, as the repository has it.
-const HELP: &str =
-    "https://github.com/ChenNeuroscience/ephys-rs/blob/main/docs/user/quick-actions.md";
+const HELP: &str = "https://github.com/ChenNeuroscience/ephys-rs/blob/main/docs/user/quick-actions.md";
 
 /// The inspector's divider can be grabbed this far either side of it.
 const GRAB: f32 = 4.0;

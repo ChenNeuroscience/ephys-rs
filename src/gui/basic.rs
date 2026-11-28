@@ -35,7 +35,8 @@ fn corner_image(ui: &egui::Ui, png: &'static [u8], pane: Rect, cards: &[Rect], b
     let aspect = texture.aspect_ratio();
     let rect = Rect::from_min_max(pane.max - egui::vec2(side * aspect, side), pane.max);
     // The cards don't overlap each other, so what they cover adds up.
-    let covered: f32 = cards.iter().map(|card| card.intersect(rect)).filter(|r| r.is_positive()).map(|r| r.area()).sum();
+    let covered: f32 =
+        cards.iter().map(|card| card.intersect(rect)).filter(|r| r.is_positive()).map(|r| r.area()).sum();
     if covered >= IMAGE_MOST_COVERED * rect.area() {
         return;
     }
