@@ -6,7 +6,7 @@ mod about;
 mod actions;
 mod arrange;
 mod basic;
-mod canvas;
+pub(crate) mod canvas;
 mod create_menu;
 mod dev_tools;
 mod dialog;
@@ -22,6 +22,7 @@ mod node_tools;
 pub mod node_window;
 mod paste_settings;
 mod preferences;
+mod quick_actions;
 mod shortcuts;
 mod style;
 mod toolbar;
@@ -29,7 +30,7 @@ mod user_decisions;
 
 /// Components draw with pieces of the GUI, gathered here, so their windows look of a piece with it.
 pub mod widgets {
-    pub use super::help::{help_link, info_icon, with_help};
+    pub use super::help::{help_link, info_icon, regex_cheat_sheet, with_help};
     pub use super::icons::Icon;
     pub use super::icons::eye;
     pub use super::toolbar::{small_icon_button, small_toggle_button, toolbar_button};
@@ -54,8 +55,8 @@ use crate::engine::{
 use crate::layout::{Layout, Mode, Pane};
 use crate::theme::{Colours, Theme};
 use actions::Action;
-use canvas::{Canvas, HEADER, NODE_WIDTH, Selection, Tool};
-use create_menu::{Choice, CreateMenu};
+use canvas::{Canvas, NODE_WIDTH, Selection, Tool};
+use create_menu::CreateMenu;
 use docking::Panes;
 
 /// While running, the nodes have new data all the time, so the app tries to draw a frame every 20 ms (50 a second):
@@ -75,9 +76,9 @@ pub fn run<C: Components>(path: Option<PathBuf>) -> eframe::Result {
     crate::crash::start_session();
     crate::crash::test_if_asked();
     let mut app = App::<C::Nodes, C::Annotations>::new(C::THEMES)
-        .with_quick_actions(C::QUICK_ACTIONS)
-        .with_base_directories(C::BASE_DIRECTORIES)
         .with_config_patches(C::CONFIG_PATCHES)
+        .with_quick_action_folder(eframe::storage_dir("ephys-rs").map(|d| d.join("quick_actions")))
+        .with_base_directories(C::BASE_DIRECTORIES)
         .with_about(C::ABOUT, C::SOURCE);
     app.last_crash = crate::crash::take_latest();
     if let Some(report) = &app.last_crash {
@@ -179,6 +180,8 @@ pub enum Event {
     Status(String),
     /// The basic view asks to do the quick action of this index.
     QuickAction(usize),
+    /// The basic view asks to open Settings › Quick actions.
+    ManageQuickActions,
     /// The graph's toolbar asks to do an action, with where a menu it opens goes.
     Perform(Action, Option<Pos2>),
     /// A pane asks to list a node in the basic view, or not.
@@ -309,8 +312,10 @@ pub struct App<N: NodesEnum, A: AnnotationsEnum> {
     /// Once the recording's taken effect (its first pass), the acquisition clock then.
     recording_since: Option<f64>,
     dev_tools: dev_tools::DevTools,
-    /// The basic view offers these quick actions.
-    quick_actions: &'static [crate::quick_action::QuickAction<N>],
+    /// The basic view offers these quick actions (those not hidden: see `Preferences::hidden_quick_actions`).
+    quick_actions: quick_actions::QuickActions<N>,
+    /// While a quick action's being changed, the editor.
+    quick_action_editor: Option<quick_actions::Editor<N>>,
     /// The status bar counts the errors and warnings since the console was cleared.
     problems: (u64, u64),
     /// The About window, while it's open (see `Components::ABOUT`, and `SOURCE`).
@@ -401,7 +406,8 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
             asking: None,
             left_alone: Vec::new(),
             ticked_since_logic: true,
-            quick_actions: &[],
+            quick_actions: Default::default(),
+            quick_action_editor: None,
             problems: (0, 0),
             about: None,
             shortcuts: None,
@@ -505,10 +511,11 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
             .unwrap_or_default();
         self.config_patches.apply_to_project(&versions, &mut value);
         let file: SaveFile<N, A> = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        // The mode stays as it is, opening a file (it starts basic, each time the app does).
+        // The mode stays as it is, opening a file (it starts basic, each time the app does), and with it, whether
+        // there's a graph pane.
         let mode = self.layout.mode;
         self.layout = file.layout.unwrap_or_default();
-        self.layout.mode = mode;
+        self.layout.set_mode(mode);
         self.history = History::new(&file.graph, &file.annotations);
         self.last_run = None;
         self.graph = file.graph;
@@ -791,8 +798,98 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
             base_directories: self.base_directories.types(),
             global: &global,
         };
-        if !window.show(ctx, &mut self.preferences, &mut self.recent, &types, &self.hidden, colours) {
+        let mut requests = Vec::new();
+        let (actions, selected) = (&self.quick_actions, self.selection.nodes.len());
+        let mut quick_actions = |ui: &mut egui::Ui, hidden: &mut std::collections::BTreeSet<String>| {
+            quick_actions::manager_ui(ui, actions, hidden, selected, colours, &mut requests);
+        };
+        let preferences = &mut self.preferences;
+        if !window.show(ctx, preferences, &mut self.recent, &types, &self.hidden, colours, &mut quick_actions) {
             self.settings = None;
+        }
+        for request in requests {
+            self.quick_action_request(ctx, request);
+        }
+    }
+
+    /// Settings › Quick actions asks for these.
+    fn quick_action_request(&mut self, ctx: &egui::Context, request: quick_actions::Request) {
+        use quick_actions::{Editor, Request};
+        let entry = |index: usize| self.quick_actions.entries.get(index);
+        match request {
+            Request::New => {
+                let mut ids: Vec<NodeId> = self.selection.nodes.iter().copied().collect();
+                ids.sort();
+                let action =
+                    crate::quick_action::QuickAction::from_graph("New quick action", &self.graph, &self.layout, &ids);
+                self.quick_action_editor = Some(Editor::new(action, None, self.colours()));
+            }
+            Request::Edit(index) => {
+                if let Some(entry) = entry(index) {
+                    let editor = Editor::new(entry.action.clone(), entry.file.clone(), self.colours());
+                    self.quick_action_editor = Some(editor);
+                }
+            }
+            Request::Delete(index) => {
+                if let Some(file) = entry(index).and_then(|e| e.file.clone()) {
+                    match std::fs::remove_file(&file) {
+                        Ok(()) => log::info!("Deleted the quick action in {}", file.display()),
+                        Err(e) => self.set_status(ctx, format!("Couldn't delete {}: {e}", file.display())),
+                    }
+                    self.quick_actions.reload(&self.config_patches);
+                }
+            }
+            Request::Import => {
+                let dialog = rfd::FileDialog::new().add_filter("Quick action", &["json"]);
+                let Some(files) = dialog.set_title("Import quick actions").pick_files() else { return };
+                let (imported, problems) = self.quick_actions.import(&files, &self.config_patches);
+                self.quick_actions.reload(&self.config_patches);
+                let plural = if imported == 1 { "" } else { "s" };
+                match problems.is_empty() {
+                    true => self.set_done(ctx, format!("Imported {imported} quick action{plural}")),
+                    false => {
+                        self.set_status(ctx, format!("Imported {imported}; couldn't import {}", problems.join("; ")))
+                    }
+                }
+            }
+            Request::OpenFolder => {
+                if let Some(folder) = &self.quick_actions.folder
+                    && let Err(e) = quick_actions::open_folder(folder)
+                {
+                    self.set_status(ctx, format!("Couldn't open {}: {e}", folder.display()));
+                }
+            }
+        }
+    }
+
+    /// A quick action pasted (in Settings, or anywhere settings can be) opens in the editor, to be saved as one of
+    /// the person's own.
+    fn paste_quick_action(&mut self, ctx: &egui::Context, text: &str) {
+        match crate::quick_action::QuickAction::parse(text, &self.config_patches) {
+            Ok(action) => self.quick_action_editor = Some(quick_actions::Editor::new(action, None, self.colours())),
+            Err(problem) => self.set_status(ctx, format!("Couldn't paste a quick action: {problem}")),
+        }
+    }
+
+    /// The app shows the quick action editor, while it's open, with this.
+    fn quick_action_editor(&mut self, ctx: &egui::Context) {
+        let colours = self.colours();
+        let Some(editor) = &mut self.quick_action_editor else { return };
+        match editor.show::<A>(ctx, &self.graph, &self.layout, &self.base_directories, colours) {
+            quick_actions::Outcome::Open => {}
+            quick_actions::Outcome::Cancelled => self.quick_action_editor = None,
+            quick_actions::Outcome::Save => {
+                let action = editor.action();
+                let saved = self.quick_actions.save(&action, editor.file.as_deref(), &self.config_patches);
+                match saved {
+                    Ok(file) => {
+                        log::info!("Saved the quick action \"{}\" to {}", action.name, file.display());
+                        self.quick_action_editor = None;
+                        self.quick_actions.reload(&self.config_patches);
+                    }
+                    Err(problem) => self.set_status(ctx, problem),
+                }
+            }
         }
     }
 
@@ -937,12 +1034,21 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
     /// `crate::config_patching`).
     pub fn with_config_patches(mut self, sets: &'static [config_patching::PatchSet]) -> Self {
         self.config_patches = PatchSets::new(sets);
+        self.quick_actions.reload(&self.config_patches);
         self
     }
 
-    /// A program has the basic view offer `quick_actions` with this.
-    pub fn with_quick_actions(mut self, quick_actions: &'static [crate::quick_action::QuickAction<N>]) -> Self {
-        self.quick_actions = quick_actions;
+    /// Tests have the basic view offer `quick_actions` (each as its file has it), without a folder, with this.
+    #[cfg(test)]
+    pub fn with_quick_actions(mut self, quick_actions: &'static [&'static str]) -> Self {
+        self.quick_actions = quick_actions::QuickActions::from_texts(quick_actions, &self.config_patches);
+        self
+    }
+
+    /// People's own quick actions are files in `folder`, which the app reads with this.
+    pub fn with_quick_action_folder(mut self, folder: Option<PathBuf>) -> Self {
+        self.quick_actions.folder = folder;
+        self.quick_actions.reload(&self.config_patches);
         self
     }
 
@@ -985,7 +1091,8 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
     /// Settings pasted the usual way (Ctrl/⌘ V, while nothing's being typed in) are pasted as settings, wherever the
     /// pointer is, rather than reaching the canvas as text.
     fn paste_settings_pasted(&mut self, ctx: &egui::Context) {
-        let pasted = |e: &egui::Event| matches!(e, egui::Event::Paste(text) if paste_settings::is_settings(text));
+        let ours = |text: &str| paste_settings::is_settings(text) || crate::quick_action::is_quick_action(text);
+        let pasted = |e: &egui::Event| matches!(e, egui::Event::Paste(text) if ours(text));
         let text = ctx.input_mut(|i| match i.events.iter().position(pasted).map(|at| i.events.remove(at)) {
             Some(egui::Event::Paste(text)) => Some(text),
             _ => None,
@@ -1003,6 +1110,9 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
     }
 
     fn paste_text(&mut self, ctx: &egui::Context, text: &str, target: Option<NodeId>) {
+        if crate::quick_action::is_quick_action(text) {
+            return self.paste_quick_action(ctx, text);
+        }
         let paste = match paste_settings::PasteSettings::new(text, &self.graph, &self.config_patches) {
             Ok(paste) => paste,
             Err(problem) => return self.set_status(ctx, problem),
@@ -1165,44 +1275,41 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
         }
     }
 
-    /// The app shows the basic view or the graph in the home pane with this, bringing it to the front.
+    /// The app changes mode with this: into advanced mode, bringing the graph pane to the front; out of it, closing
+    /// the graph pane and bringing home to the front (see `Layout::set_mode`).
     fn show_mode(&mut self, mode: Mode) {
-        self.layout.mode = mode;
-        self.layout.show(Pane::Home);
+        self.layout.set_mode(mode);
     }
 
     /// The basic view offers the quick actions that apply to the graph and layout as they are; this gives them, by
     /// index.
     fn offered(&self) -> Vec<usize> {
         let state = crate::quick_action::QuickState { graph: &self.graph, layout: &self.layout };
-        (0..self.quick_actions.len()).filter(|&i| (self.quick_actions[i].run)(&state).is_some()).collect()
+        let hidden = &self.preferences.hidden_quick_actions;
+        let entries = self.quick_actions.entries.iter().enumerate();
+        let shown = entries.filter(|(_, e)| !hidden.contains(&e.action.name));
+        shown.filter(|(_, e)| e.action.run(&state).is_some()).map(|(i, _)| i).collect()
     }
 
     /// The app does a quick action with this: it changes the graph, and opens windows, as the action says (unless it no
     /// longer applies).
     fn quick_action(&mut self, index: usize) {
-        let Some(action) = self.quick_actions.get(index) else { return };
+        let Some(action) = self.quick_actions.entries.get(index).map(|e| &e.action) else { return };
         if self.locked() {
             return;
         }
         let state = crate::quick_action::QuickState { graph: &self.graph, layout: &self.layout };
-        let Some(change) = (action.run)(&state) else { return };
+        let Some(change) = action.run(&state) else { return };
+        // A graph built from nothing is shown whole.
+        let was_empty = self.graph.iter().next().is_none();
         self.graph = change.graph;
         self.layout = change.layout;
-        if change.arrange {
-            for (id, pos) in arrange::arrange(&self.graph) {
-                if let Some(entry) = self.graph.get_mut(id) {
-                    entry.pos = pos;
-                }
-            }
+        if was_empty {
             self.canvas.frame_all();
         }
         let recording = self.recording.is_some();
-        let types = self.base_directories.types();
-        if let (Some(name), false) = (change.base_directory, recording)
-            && let Some(index) = types.iter().position(|t| t.name == name)
-        {
-            self.base_directories.choose(index);
+        if let (Some(apply), false) = (&change.base_directory, recording) {
+            self.base_directories.apply(&apply.mode);
         }
         log::info!("Quick action \"{}\": {}", action.name, change.summary);
     }
@@ -1267,7 +1374,7 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
             Action::ResetLayout => {
                 let mode = self.layout.mode;
                 self.layout = Layout::default();
-                self.layout.mode = mode;
+                self.layout.set_mode(mode);
             }
             // Goes through `confirm_close`, like closing the window.
             Action::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
@@ -1315,6 +1422,11 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        // The quick action editor is modal: the open graph behind it isn't changed by keys meant for the editor (which
+        // has its own: see `quick_actions::Editor::show`).
+        if self.quick_action_editor.is_some() {
+            return;
+        }
         let typing = ctx.egui_wants_keyboard_input() || self.menu.is_some();
         for action in Action::pressed(ctx, typing) {
             self.perform(ctx, action);
@@ -1559,6 +1671,9 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
             }
             Event::Status(message) => self.set_status(ctx, message),
             Event::QuickAction(index) => self.quick_action(index),
+            Event::ManageQuickActions => {
+                self.settings = Some(preferences::SettingsWindow { section: preferences::Section::QuickActions });
+            }
             Event::Perform(action, anchor) => {
                 if anchor.is_some() {
                     self.add_anchor = anchor;
@@ -1591,39 +1706,13 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
         if !keep {
             self.menu = None;
         }
-        let connect = |app: &mut Self, from: PortAddress, to: PortAddress| {
-            if let Err(e) = app.graph.connect(from, to) {
-                app.set_status(ctx, format!("Can't connect: {e}"));
-            }
-        };
-        match choice {
-            Some(Choice::New(node_type)) => {
-                // Beside the port it's connected to, on the side its edge leaves from.
-                let pos = match from {
-                    Some(port)
-                        if resolved
-                            .get(&port.node)
-                            .is_some_and(|s| s.side(port.role, port.port_idx) == crate::engine::Side::Right) =>
-                    {
-                        [scene.x + 40.0, scene.y - HEADER]
-                    }
-                    Some(_) => [scene.x - NODE_WIDTH - 40.0, scene.y - HEADER],
-                    None => [scene.x - NODE_WIDTH / 2.0, scene.y - HEADER / 2.0],
-                };
-                let id = self.graph.add(N::create(node_type), pos);
-                self.selection.only(id);
-                if let Some(from) = from
-                    && let Some(port) = create_menu::port_on_new::<N>(from, resolved, node_type)
-                {
-                    connect(self, from, PortAddress { node: id, ..port });
-                }
-            }
-            Some(Choice::Existing(port)) => {
-                if let Some(from) = from {
-                    connect(self, from, port);
-                }
-            }
-            None => {}
+        let Some(choice) = choice else { return };
+        let (added, connected) = create_menu::add_chosen(&mut self.graph, resolved, choice, scene, from);
+        if let Some(id) = added {
+            self.selection.only(id);
+        }
+        if let Err(problem) = connected {
+            self.set_status(ctx, problem);
         }
     }
 
@@ -1761,7 +1850,7 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
                 snapshot: &self.snapshot,
                 mode: self.layout.mode,
                 graph_tools,
-                quick_actions: self.quick_actions,
+                quick_actions: &self.quick_actions.entries,
                 offered: &offered,
                 workers: self.workers,
                 locked,
@@ -1800,6 +1889,7 @@ impl<N: NodesEnum, A: AnnotationsEnum> App<N, A> {
             }
         }
         self.settings_window(&ctx);
+        self.quick_action_editor(&ctx);
         self.unattended_ui(&ctx);
         self.upkeep(&ctx);
         self.frame_times.add("Upkeep", ms_since(started));
@@ -2162,7 +2252,7 @@ mod tests {
             );
         app.open_path(example());
         // Most tests work on the graph.
-        app.layout.mode = Mode::Advanced;
+        app.layout.set_mode(Mode::Advanced);
         assert!(app.status.is_none(), "the example opens");
         let (renderer, gpu) = super::gpu::test_renderer();
         let mut harness = Harness::builder().with_size([1400.0, 850.0]).renderer(renderer).build_ui_state(run_app, app);
@@ -2205,7 +2295,7 @@ mod tests {
     }
 
     /// A node's first output port is here, on its right edge.
-    const FIRST_OUTPUT: [f32; 2] = [NODE_WIDTH, HEADER + 5.0 + 11.0];
+    const FIRST_OUTPUT: [f32; 2] = [NODE_WIDTH, canvas::HEADER + 5.0 + 11.0];
 
     #[test]
     fn example_graph() {
@@ -2895,7 +2985,7 @@ mod tests {
     #[test]
     fn the_basic_view_lists_recent_files_while_the_graph_is_empty() {
         let mut harness = harness();
-        harness.state_mut().layout.mode = Mode::Basic;
+        harness.state_mut().layout.set_mode(Mode::Basic);
         let context = harness.ctx.clone();
         // The same name every time: the pointer's left where it's clicked, in the snapshot.
         let directory = std::env::temp_dir().join(format!("ephys-rs-basic-recent-{}", std::process::id()));
@@ -2931,7 +3021,7 @@ mod tests {
     #[test]
     fn the_basic_view_is_titled_with_the_version_and_links_to_about() {
         let mut harness = harness();
-        harness.state_mut().layout.mode = Mode::Basic;
+        harness.state_mut().layout.set_mode(Mode::Basic);
         harness.run_steps(2);
         assert_eq!(harness.get_all_by_label("chen-neuro v0.x (ephys-rs v0.y)").count(), 2, "and in the status bar");
         harness.get_by_label("About").click();
@@ -3270,6 +3360,257 @@ mod tests {
         assert!(harness.state().last_crash.is_none(), "said once");
     }
 
+    /// A quick action of the build's, duplicated to change, in the editor, on the example graph (which has all but
+    /// the VR computer and its log viewer).
+    #[test]
+    fn the_quick_action_editor() {
+        let mut harness = harness();
+        let ctx = harness.ctx.clone();
+        let vr = harness.state().quick_actions.entries.iter().position(|e| e.action.name == "Use VR computer");
+        harness.state_mut().quick_action_request(&ctx, quick_actions::Request::Edit(vr.unwrap()));
+        harness.run_steps(3);
+        let editor = harness.state().quick_action_editor.as_ref().expect("open");
+        assert_eq!(editor.name(), "Use VR computer");
+        assert!(harness.query_by_label("Description").is_some(), "the quick action itself, with nothing selected");
+        // The base directory: the mode the app has when "Apply mode" is chosen, and nothing of its directory.
+        harness.get_by_label("Apply mode").click();
+        harness.run_steps(2);
+        let mode = harness.state().base_directories.mode().unwrap();
+        let apply = harness.state().quick_action_editor.as_ref().unwrap().action().base_directory.unwrap();
+        assert_eq!(apply.mode, mode);
+        harness.snapshot("quick_action_editor");
+        // Another mode chosen in the app: "Do nothing", then "Apply mode" again, keeps the one chosen; its mark
+        // switches to the app's.
+        let chosen_mode = |h: &Harness<TestApp>| {
+            h.state().quick_action_editor.as_ref().unwrap().action().base_directory.map(|apply| apply.mode)
+        };
+        let other = harness.state().base_directories.types().iter().map(|t| t.name).find(|name| *name != mode).unwrap();
+        harness.state_mut().base_directories.apply(other);
+        // The base directory's (after home's).
+        harness.get_all_by_label("Do nothing").last().unwrap().click();
+        harness.run_steps(2);
+        assert_eq!(chosen_mode(&harness), None);
+        harness.get_by_label("Apply mode").click();
+        harness.run_steps(2);
+        assert_eq!(chosen_mode(&harness).as_deref(), Some(mode), "as it was chosen");
+        // Its ⓘ shows the mark to click to adopt the open graph's setting.
+        let y = harness.get_by_label("Apply mode").rect().center().y;
+        let icon = (harness.get_all_by_label("What's this?").map(|icon| icon.rect().center()))
+            .min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
+            .unwrap();
+        harness.hover_at(icon);
+        harness.run_steps(1);
+        harness.drag_at(icon);
+        harness.drop_at(icon);
+        harness.run_steps(3);
+        assert!(harness.query_by_label_contains("to adopt the open graph's setting").is_some());
+        harness.snapshot("quick_action_editor_adopt");
+        harness.drag_at(icon);
+        harness.drop_at(icon);
+        harness.run_steps(2);
+        harness.get_by_label("Saved or in the open graph").click();
+        harness.run_steps(2);
+        assert_eq!(chosen_mode(&harness).as_deref(), Some(other), "as the app has it now");
+        harness.state_mut().base_directories.apply(mode);
+        // The inspector's a third of the editor's width, and its divider drags it wider, up to half.
+        fn open_editor<'a>(h: &'a Harness<'_, TestApp>) -> &'a quick_actions::Editor<Nodes> {
+            h.state().quick_action_editor.as_ref().unwrap()
+        }
+        let from = open_editor(&harness).divider();
+        let drag = |h: &mut Harness<TestApp>, to: egui::Pos2| {
+            let from = open_editor(h).divider();
+            h.hover_at(from);
+            h.run_steps(1);
+            h.drag_at(from);
+            h.run_steps(1);
+            h.hover_at(to);
+            h.run_steps(1);
+            h.drop_at(to);
+            h.run_steps(2);
+        };
+        drag(&mut harness, from - egui::vec2(100.0, 0.0));
+        assert!((open_editor(&harness).divider().x - (from.x - 100.0)).abs() < 2.0, "100 wider");
+        // Half: the divider in the middle, a sixth of the width left of where it was (at two thirds).
+        drag(&mut harness, egui::pos2(0.0, from.y));
+        let half = open_editor(&harness).inspector_width().unwrap();
+        assert!((open_editor(&harness).divider().x - (from.x - half / 3.0)).abs() < 2.0, "no wider than half");
+        drag(&mut harness, egui::pos2(from.x + 2000.0, from.y));
+        assert_eq!(open_editor(&harness).inspector_width(), Some(330.0), "no narrower than at first");
+        drag(&mut harness, from);
+        // A node selected, the inspector says how it's found and what's done to it.
+        let detector = harness.state().quick_action_editor.as_ref().unwrap().role_named("Position Detector");
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select(detector);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Type: Position Detector").is_some());
+        harness.snapshot("quick_action_editor_node");
+        // Applying settings lists them, to tick, under it.
+        harness.get_by_label("Apply settings").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("detection").is_some());
+        // Each setting applied has its own mark (only as in the open graph: the quick action hasn't been saved).
+        let marks = |h: &Harness<TestApp>| h.query_all_by_label("Saved or in the open graph").count();
+        let before = marks(&harness);
+        harness.get_by_label("detection").click();
+        harness.run_steps(2);
+        assert_eq!(marks(&harness), before + 1, "the setting ticked");
+        harness.snapshot("quick_action_editor_settings");
+        // The log viewer's window opens where the TTL viewer's group is, behind it, the first time.
+        let log = harness.state().quick_action_editor.as_ref().unwrap().role_named("Log Viewer");
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select(log);
+        harness.run_steps(3);
+        harness.snapshot("quick_action_editor_window");
+        assert!(harness.query_by_label("Specific location").is_some() && harness.query_by_label("Node").is_none());
+        // Help clicked open, in the modal, shows in front of it.
+        harness.get_all_by_label("What's this?").next().unwrap().click();
+        harness.run_steps(3);
+        let help = harness.get_by_label_contains("only one possible match").rect().center();
+        let on_top = harness.ctx.layer_id_at(help).map(|layer| layer.order);
+        assert_eq!(on_top, Some(egui::Order::Tooltip), "the help's in front of the editor");
+        harness.get_all_by_label("What's this?").next().unwrap().click();
+        harness.run_steps(2);
+        // A specific location, taken from the window of the node found for it, once that's docked.
+        let found = node_named(harness.state(), "Tracker View");
+        let role = harness.state().quick_action_editor.as_ref().unwrap().role_named("Tracker View");
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select(role);
+        harness.state_mut().layout.open(found, None);
+        harness.run_steps(3);
+        harness.get_by_label("Open it").click();
+        harness.run_steps(2);
+        harness.get_by_label("Specific location").click();
+        harness.run_steps(2);
+        let spot = harness.state().layout.spot(Pane::Node(found)).unwrap();
+        let action = harness.state().quick_action_editor.as_ref().unwrap().action();
+        let placed = action.role(role).unwrap().rule.if_window_closed;
+        use crate::quick_action::{Exact, IfWindowClosed, Placement};
+        assert_eq!(placed, IfWindowClosed::Open(Placement::Exact(Exact::of(spot))));
+        // The ⓘ beside a choice sketches it: where the window is kept, or examples of the default location.
+        harness.get_by_label("By group shape").scroll_to_me();
+        harness.run_steps(10);
+        let help_beside = |h: &Harness<TestApp>, choice: &str| {
+            let y = h.get_by_label(choice).rect().center().y;
+            let icons = h.get_all_by_label("What's this?").map(|icon| icon.rect().center());
+            icons.min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs())).unwrap()
+        };
+        for (choice, snapshot) in [
+            ("Specific location", "quick_action_editor_specific_location"),
+            ("Use default location", "quick_action_editor_default_location"),
+        ] {
+            let icon = help_beside(&harness, choice);
+            harness.hover_at(icon);
+            harness.run_steps(1);
+            harness.drag_at(icon);
+            harness.drop_at(icon);
+            harness.run_steps(3);
+            harness.snapshot(snapshot);
+            harness.drag_at(icon);
+            harness.drop_at(icon);
+            harness.run_steps(2);
+        }
+        // A connection: its ends, and what's done to it in each case.
+        let tracker = harness.state().quick_action_editor.as_ref().unwrap().role_named("Tracker View");
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select_edge_into(tracker);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Swap to VR Computer").is_some());
+        harness.snapshot("quick_action_editor_connection");
+        // A long name: the inspector scrolls sideways to show the rows that name it.
+        let vr = harness.state().quick_action_editor.as_ref().unwrap().role_named("VR Computer");
+        let long = "VR Computer in the second rig, behind the screen";
+        harness.state_mut().quick_action_editor.as_mut().unwrap().relabel(vr, long);
+        harness.state_mut().quick_action_editor.as_mut().unwrap().relabel(tracker, "Tracker View of the second rig");
+        harness.run_steps(3);
+        assert!(harness.query_by_label(&format!("Swap to {long}")).is_some());
+        harness.snapshot("quick_action_editor_long_name");
+        harness.state_mut().quick_action_editor.as_mut().unwrap().relabel(vr, "VR Computer");
+        harness.state_mut().quick_action_editor.as_mut().unwrap().relabel(tracker, "Tracker View");
+        // Several nodes: in a box.
+        let some: Vec<NodeId> = ["TTL Viewer", "Camera", "Arduino"]
+            .iter()
+            .map(|n| harness.state().quick_action_editor.as_ref().unwrap().role_named(n))
+            .collect();
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select_all_of(&some);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("3 nodes").is_some());
+        harness.snapshot("quick_action_editor_nodes");
+        // Deleted, they're gone from the quick action, with their connections; and a connection's deleted on its own.
+        let has = |h: &Harness<TestApp>, id: &NodeId| h.state().quick_action_editor.as_ref().unwrap().has(*id);
+        harness.get_by_label("Delete 3 nodes").click();
+        harness.run_steps(2);
+        assert!(some.iter().all(|id| !has(&harness, id)), "deleted");
+        // Delete (or Backspace) does the same, in the editor only: the open graph behind it is left as it is.
+        let in_graph = harness.state().graph.iter().count();
+        let position = harness.state().quick_action_editor.as_ref().unwrap().role_named("Position Detector");
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select(position);
+        // Selected in the open graph too, where Backspace would delete it, were it not for the editor.
+        let behind = node_named(harness.state(), "Position Detector");
+        harness.state_mut().selection.only(behind);
+        harness.run_steps(2);
+        harness.key_press(Key::Backspace);
+        harness.run_steps(2);
+        assert!(!has(&harness, &position), "deleted from the quick action");
+        assert_eq!(harness.state().graph.iter().count(), in_graph, "not from the open graph");
+        harness.state_mut().selection.clear();
+        let connections = |h: &Harness<TestApp>| h.state().quick_action_editor.as_ref().unwrap().action().edges.len();
+        let before = connections(&harness);
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select_edge_into(tracker);
+        harness.run_steps(3);
+        harness.get_by_label("Delete Connection").click();
+        harness.run_steps(2);
+        assert_eq!(connections(&harness), before - 1);
+        // Closing the inspector's tab goes back to the quick action itself.
+        harness.state_mut().quick_action_editor.as_mut().unwrap().select_all_of(&[vr, tracker]);
+        harness.run_steps(2);
+        harness.get_by_label("Close 2 nodes").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Description").is_some(), "the quick action, with nothing selected");
+        // Compared with the open graph: what's in it and not the quick action is added to the quick action.
+        assert!(harness.query_by_label_contains("Not in the quick action:").is_some());
+        harness.snapshot("quick_action_editor_compared");
+        harness.get_by_label("Add to quick action").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Add to quick action").is_none(), "all added");
+        // What's left in the graph can't be added: inputs the quick action connects otherwise.
+        assert!(harness.query_by_label_contains("Not in the quick action: ").is_some());
+        assert!(harness.query_by_label_contains(" incompatible connection").is_some(), "only incompatible connections");
+        let missing = "Not in the open graph: 2 nodes, 8 connections.";
+        assert!(
+            harness.query_by_label_contains(missing).is_some(),
+            "the VR computer and log viewer, which it doesn't have"
+        );
+    }
+
+    /// With no quick actions, home links to managing them and to building a graph from scratch, in advanced mode; in
+    /// advanced mode, with some, it links to managing them.
+    #[test]
+    fn home_links_to_quick_actions_and_the_graph() {
+        let (renderer, gpu) = super::gpu::test_renderer();
+        let app = TestApp::new(THEMES);
+        let mut harness = Harness::builder().with_size([1200.0, 700.0]).renderer(renderer).build_ui_state(run_app, app);
+        super::gpu::install(&harness.ctx, &gpu);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Manage quick actions").is_some(), "none yet");
+        harness.snapshot("basic_no_quick_actions");
+        harness.get_by_label("Build a graph from scratch, in advanced mode").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().layout.mode, Mode::Advanced);
+        assert!(harness.state().layout.is_shown(Pane::Graph), "the graph in front");
+        harness.state_mut().layout.show(Pane::Home);
+        harness.run_steps(2);
+        assert!(harness.query_by_label_contains("Use the graph tab").is_some());
+        // With some, the link's there in advanced mode only.
+        let texts = crate::components::quick_actions::QUICK_ACTIONS;
+        harness.state_mut().quick_actions = quick_actions::QuickActions::from_texts(texts, &PatchSets::default());
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Manage quick actions").is_some());
+        harness.get_by_label("Manage quick actions").click();
+        harness.run_steps(2);
+        assert!(harness.state().settings.as_ref().is_some_and(|s| s.section == preferences::Section::QuickActions));
+        harness.state_mut().settings = None;
+        harness.state_mut().layout.set_mode(Mode::Basic);
+        harness.run_steps(2);
+        assert!(!harness.state().layout.is_shown(Pane::Graph), "closed with advanced mode");
+        assert!(harness.query_by_label("Manage quick actions").is_none());
+    }
+
     #[test]
     fn quick_actions_build_the_graph_from_the_basic_view() {
         let mut app = TestApp::new(THEMES).with_quick_actions(crate::components::quick_actions::QUICK_ACTIONS);
@@ -3311,8 +3652,10 @@ mod tests {
             group(&harness, "Continuous Data Viewer"),
         );
         assert!(tracker.1 && spikes.1 && eeg.1, "the viewers in front");
+        // Home and the dev tools, in the group that filled the layout, go where their tabs move least: the left.
         assert_eq!(layout.tab_group(Pane::Home), Some((tracker.0, false)), "home behind the tracker");
-        assert_eq!(layout.tab_group(Pane::DevTools), Some((spikes.0, false)), "the dev tools behind the spikes");
+        assert_ne!(tracker.0, spikes.0);
+        assert_eq!(layout.tab_group(Pane::DevTools), Some((tracker.0, false)), "the dev tools behind the tracker");
         assert_eq!(group(&harness, "TTL Viewer"), (eeg.0, false), "the TTLs behind the EEG");
         harness.snapshot("standard_ltx_layout");
         // The panes' toolbars, in the basic view, leave out what changes the graph.
@@ -3368,13 +3711,13 @@ mod tests {
         harness.run_steps(2);
         assert!(!card(&harness, "Spike Viewer") && card(&harness, "Spike Detector"));
 
-        // Closed, Home brings it back: in advanced mode, the graph.
+        // Closed, Home brings it back, in advanced mode too (the graph's in a tab of its own).
         let ctx = harness.ctx.clone();
         harness.state_mut().perform(&ctx, Action::Advanced);
         harness.state_mut().perform(&ctx, Action::CloseHome);
         harness.run_steps(2);
         assert!(!harness.state().layout.is_shown(Pane::Home));
-        harness.get_by_label_contains("Home: the graph").click();
+        harness.get_by_label_contains("Home: the components").click();
         harness.run_steps(2);
         assert!(harness.state().layout.is_shown(Pane::Home) && harness.state().layout.mode == Mode::Advanced);
     }
@@ -3673,12 +4016,16 @@ mod tests {
     fn panes_have_settings_in_advanced_mode() {
         let mut harness = harness();
         // In basic mode: no settings, enabling or deleting in panes.
-        harness.state_mut().layout.mode = Mode::Basic;
+        harness.state_mut().layout.set_mode(Mode::Basic);
         let viewer = node_named(harness.state(), "Spike Viewer");
         harness.state_mut().layout.open(viewer, Some(Pane::Home));
         harness.run_steps(2);
         assert!(harness.query_by_label("Settings").is_none() && harness.query_by_label("Enabled").is_none());
         harness.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+        harness.run_steps(2);
+        // The graph opens in front, in the largest group (the viewer's): the viewer's brought back in front of it.
+        assert!(harness.state().layout.is_shown(Pane::Graph));
+        harness.state_mut().layout.show(Pane::Node(viewer));
         harness.run_steps(2);
         harness.get_by_label("Settings").click();
         harness.run_steps(2);

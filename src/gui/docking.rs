@@ -16,12 +16,8 @@ use super::style;
 use super::{Event, basic, toolbar};
 use crate::annotation::{Annotations, AnnotationsEnum};
 use crate::engine::{Graph, NodeId, NodesEnum, Resolved, Runner, Snapshot};
-use crate::layout::{Layout, Mode, Pane, hide_tile};
-use crate::quick_action::QuickAction;
+use crate::layout::{Layout, MIN_PANE, Mode, Pane, hide_tile};
 use crate::theme::Colours;
-
-/// A pane can't be dragged narrower or shorter than this.
-const MIN_PANE: f32 = 300.0;
 
 impl Layout {
     pub fn ui<N: NodesEnum, A: AnnotationsEnum>(&mut self, ui: &mut egui::Ui, panes: &mut Panes<N, A>) {
@@ -52,7 +48,7 @@ pub struct Panes<'a, N: NodesEnum, A: AnnotationsEnum> {
     pub mode: Mode,
     /// The graph's toolbar greys out what it can't do, from this.
     pub graph_tools: toolbar::GraphTools,
-    pub quick_actions: &'a [QuickAction<N>],
+    pub quick_actions: &'a [super::quick_actions::Entry<N>],
     /// The basic view offers these quick actions, by index (they apply to the graph and layout as they are).
     pub offered: &'a [usize],
     /// Runs start with this many workers.
@@ -242,7 +238,9 @@ fn padded(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 impl<N: NodesEnum, A: AnnotationsEnum> Panes<'_, N, A> {
     fn pane_contents(&mut self, ui: &mut egui::Ui, pane: Pane) {
         match pane {
-            Pane::Home if self.mode == Mode::Basic => basic::show(
+            // A placeholder's never drawn (see `Pane::Empty`).
+            Pane::Empty => {}
+            Pane::Home => basic::show(
                 ui,
                 self.graph,
                 self.resolved,
@@ -252,9 +250,10 @@ impl<N: NodesEnum, A: AnnotationsEnum> Panes<'_, N, A> {
                 self.open_windows,
                 self.recent,
                 self.locked,
+                self.mode == Mode::Advanced,
                 self.events,
             ),
-            Pane::Home => {
+            Pane::Graph => {
                 // The line under the toolbar right under it, so its margins above and below are the same.
                 ui.spacing_mut().item_spacing.y = 0.0;
                 toolbar::graph_toolbar::<A>(
@@ -273,6 +272,7 @@ impl<N: NodesEnum, A: AnnotationsEnum> Panes<'_, N, A> {
                     self.selection,
                     self.open_windows,
                     self.events,
+                    &mut (),
                 )
             }
             Pane::Annotation => padded(ui, |ui| annotation_ui(ui, self.annotations, self.selection, self.events)),
@@ -336,9 +336,11 @@ impl<N: NodesEnum, A: AnnotationsEnum> egui_tiles::Behavior<Pane> for Panes<'_, 
         let started = std::time::Instant::now();
         self.pane_contents(ui, *pane);
         let name = match *pane {
-            Pane::Home => format!("Home ({})", self.mode.name()),
+            Pane::Home => "Home".into(),
+            Pane::Graph => "Graph".into(),
             Pane::DevTools => "Developer Tools".into(),
             Pane::Annotation => "Annotation".into(),
+            Pane::Empty => "".into(),
             Pane::Node(id) => self.graph.get(id).map_or("?".into(), |e| e.label.clone()),
         };
         self.timings.push((name, started.elapsed().as_secs_f32() * 1000.0));
@@ -348,8 +350,10 @@ impl<N: NodesEnum, A: AnnotationsEnum> egui_tiles::Behavior<Pane> for Panes<'_, 
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
         match pane {
             Pane::Home => "Home".into(),
+            Pane::Graph => "Graph".into(),
             Pane::DevTools => "Developer Tools".into(),
             Pane::Annotation => "Annotation".into(),
+            Pane::Empty => "".into(),
             Pane::Node(id) => match self.graph.get(*id) {
                 Some(entry) => tab_title(&entry.label, style::category_colour(entry.node.info().category)),
                 None => "?".into(),
@@ -357,10 +361,10 @@ impl<N: NodesEnum, A: AnnotationsEnum> egui_tiles::Behavior<Pane> for Panes<'_, 
         }
     }
 
-    /// The annotation pane comes and goes with the selection, so it can't be closed by hand. (The home pane can be: the
-    /// toolbar's Basic | Graph brings it back.)
+    /// The annotation pane comes and goes with the selection, and the graph pane with advanced mode, so neither can be
+    /// closed by hand. (The home pane can be: the toolbar's home button brings it back.)
     fn is_tab_closable(&self, tiles: &Tiles<Pane>, tile: TileId) -> bool {
-        !matches!(tiles.get_pane(&tile), Some(Pane::Annotation))
+        !matches!(tiles.get_pane(&tile), Some(Pane::Annotation | Pane::Graph))
     }
 
     /// Closing a tab hides the pane rather than removing it, so it comes back in the same place.
