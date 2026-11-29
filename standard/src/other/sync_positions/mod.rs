@@ -205,6 +205,10 @@ fn sync(pos: &LtxFile, board: &[Change], led: &[Change], settings: &SyncConfig) 
     synced.warnings = checks::warnings(&synced);
     let mut out = LtxFile { headers: pos.headers.clone(), data };
     out.set_header("num_pos_samples", edits.positions);
+    // Now each position is in its slot of the rate, the rate's no longer only nominal.
+    for key in ["timebase", "sample_rate"] {
+        out.rename_header(&format!("{}{key}", files::NOMINAL), key);
+    }
     Ok((out, synced))
 }
 

@@ -115,6 +115,31 @@ fn a_long_recording_is_put_on_the_board_s_clock() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Positions that didn't come steadily at their rate have it only nominally (see `files::NOMINAL`): it's what they're
+/// synced at, and once they are, it's their rate.
+#[test]
+fn a_nominal_rate_is_synced_at_and_then_is_the_rate() {
+    let dir = scratch("nominal");
+    let set = recording(&dir, 20);
+    let pos = dir.join("session.pos");
+    let mut file = LtxFile::read(&pos).unwrap();
+    file.rename_header("sample_rate", "nominal_sample_rate");
+    file.headers.insert(1, ("nominal_timebase".into(), "10.000000 hz".into()));
+    file.write(&pos).unwrap();
+    let report = wait_for(&send(vec![set])).unwrap();
+    assert_eq!(report.synced.rate, 10.0);
+    let written = LtxFile::read(&pos).unwrap();
+    let keys: Vec<&str> = written.headers.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(&keys[..3], ["timestamp_timebase", "timebase", "sample_rate"], "where the nominal ones were");
+    assert_eq!(
+        (written.header("timebase"), written.header("sample_rate")),
+        (Some("10.000000 hz"), Some("10.000000 hz"))
+    );
+    let original = LtxFile::read(report.plan.original()).unwrap();
+    assert_eq!(original.header("nominal_sample_rate"), Some("10.000000 hz"), "kept as recorded");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn wait_for(job: &Job) -> Result<Report, String> {
     let deadline = Instant::now() + Duration::from_secs(10);
     while matches!(job.status(), Status::Running { .. }) && Instant::now() < deadline {

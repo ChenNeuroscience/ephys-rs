@@ -134,6 +134,16 @@ impl LtxFile {
         }
     }
 
+    /// Renames the header `from` to `to`, where it is, unless there's a `to` already, when `from` just goes.
+    pub fn rename_header(&mut self, from: &str, to: &str) {
+        let Some(at) = self.headers.iter().position(|(k, _)| k == from) else { return };
+        if self.header(to).is_some() {
+            self.headers.remove(at);
+        } else {
+            self.headers[at].0 = to.to_string();
+        }
+    }
+
     pub fn bytes(&self) -> Vec<u8> {
         let lines: Vec<String> = self.headers.iter().map(|(k, v)| format!("{k} {v}")).collect();
         let mut bytes = lines.join("\r\n").into_bytes();
@@ -213,9 +223,16 @@ pub fn set_timestamp(record: &mut [u8], ticks: u32) {
     record[..4].copy_from_slice(&ticks.to_be_bytes());
 }
 
-/// A positions file's rate header, `key` (`timestamp_timebase`, `sample_rate`), a second: as `50.000000 hz`.
+/// What Write LTX prefixes the positions' `timebase` and `sample_rate` with if they didn't come steadily at that rate
+/// (see `crate::standard::recording::ltx`): then they're only nominal, until synced.
+pub const NOMINAL: &str = "nominal_";
+
+/// A positions file's rate header, `key` (`timestamp_timebase`, `sample_rate`), a second: as `50.000000 hz`. If
+/// there's only a nominal one (`nominal_sample_rate`), that's taken.
 pub fn rate(file: &LtxFile, key: &str) -> Result<f64, String> {
-    let value = file.header(key).ok_or_else(|| format!("The positions have no {key}"))?;
+    let nominal = format!("{NOMINAL}{key}");
+    let value = file.header(key).or_else(|| file.header(&nominal));
+    let value = value.ok_or_else(|| format!("The positions have no {key}"))?;
     let hz = value.trim_end_matches("hz").trim().parse::<f64>();
     hz.ok().filter(|hz| *hz > 0.0).ok_or_else(|| format!("The positions' {key} isn't a rate: {value}"))
 }
