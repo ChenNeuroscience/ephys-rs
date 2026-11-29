@@ -14,6 +14,12 @@
 //! (when Record was pressed, which names the files) and `recording_effective` (its first pass), to the millisecond.
 //! Timestamps count 96 kHz ticks, and multi-byte values are big-endian.
 //!
+//! The `.pos` file's `timebase` and `sample_rate` are the positions' stream's rate, which legacy code may take as
+//! when each position was: the nth at n frames. If any position's timestamp is more than half a frame from that,
+//! counting from the first (the camera's clock running slow or fast, or a frame dropped), they're written as
+//! `nominal_timebase` and `nominal_sample_rate` instead, so such code can't find them, and has to go by the
+//! timestamps (or positions resampled from them).
+//!
 //! Times count from when recording started by the clock the data is timed by (see `crate::standard::clock`). Spikes,
 //! the EEG and digital inputs should all be timed by the board's clock, so that they line up exactly. For the board's
 //! clock, recording started at the start of the board's `time` in the first pass recorded, if the `time` input is
@@ -542,6 +548,9 @@ struct LtxFile {
 /// When recording was asked for and took effect, in the `.set` file.
 const PRECISE_TIME: &str = "%Y-%m-%d %H:%M:%S%.3f";
 
+/// What the `.pos` file's rates are prefixed with if the positions didn't come steadily at that rate.
+const NOMINAL: &str = "nominal_";
+
 /// Room for a value filled in at the end.
 const PLACEHOLDER: &str = "              ";
 
@@ -574,6 +583,22 @@ impl LtxFile {
             self.in_data = true;
         }
         self.file.write_all(bytes)
+    }
+
+    /// A header line that may be swapped at the end (with `swap`) for another up to `room` long, returning where it is.
+    fn swappable_header(&mut self, line: &str, room: usize) -> io::Result<u64> {
+        write!(self.file, "\r\n")?;
+        let at = self.file.stream_position()?;
+        write!(self.file, "{line:<room$}")?;
+        Ok(at)
+    }
+
+    /// Writes `line` (padded with spaces) over the one at `at`, from `swappable_header`.
+    fn swap(&mut self, at: u64, line: &str) -> io::Result<()> {
+        self.file.seek(SeekFrom::Start(at))?;
+        write!(self.file, "{line}")?;
+        self.file.seek(SeekFrom::End(0))?;
+        Ok(())
     }
 
     /// Fills in what's only known at the end, and closes it, returning its path.
@@ -628,6 +653,38 @@ struct Pos {
     file: LtxFile,
     encoding: Encoding,
     samples: u64,
+    steady: Steady,
+    /// The `timebase` and `sample_rate` lines: where they are, and what goes there instead if the positions didn't
+    /// come steadily.
+    rates: Vec<(u64, String)>,
+}
+
+/// Whether positions come steadily at their stream's rate, as legacy code that goes by the `.pos` file's
+/// `sample_rate` assumes: each within half a frame of where that rate puts it, counting from the first. A slow or
+/// fast clock, or a dropped frame, takes positions further.
+struct Steady {
+    /// Seconds a frame.
+    period: f64,
+    first: Option<f64>,
+    drifted: bool,
+}
+
+impl Steady {
+    fn new(fps: f32) -> Self {
+        let period = if fps > 0.0 { 1.0 / fps as f64 } else { f64::INFINITY };
+        Steady { period, first: None, drifted: false }
+    }
+
+    /// Checks the `n`th position (from 0), at `seconds`, returning how many frames it's off if it's the first to be
+    /// more than half a frame off.
+    fn check(&mut self, n: u64, seconds: f64) -> Option<f64> {
+        let first = *self.first.get_or_insert(seconds);
+        let off = (seconds - first - n as f64 * self.period) / self.period;
+        (!self.drifted && off.abs() > 0.5).then(|| {
+            self.drifted = true;
+            off
+        })
+    }
 }
 
 /// A recording's LTX files, written on the writer's thread.
@@ -821,8 +878,14 @@ fn open_pos(mut f: LtxFile, positions: Positions, detection: Option<&Detection>)
     let ppm = detection.and_then(Detection::pixels_per_metre);
     let fps = format!("{:.6} hz", positions.fps);
     f.header("timestamp_timebase", format!("{TIMEBASE} hz"))?;
-    f.header("timebase", &fps)?;
-    f.header("sample_rate", &fps)?;
+    // If the positions don't come steadily, these become `nominal_timebase` and `nominal_sample_rate`, so code that
+    // would count positions at that rate can't find it.
+    let mut rates = Vec::new();
+    for key in ["timebase", "sample_rate"] {
+        let nominal = format!("{NOMINAL}{key} {fps}");
+        let at = f.swappable_header(&format!("{key} {fps}"), nominal.len())?;
+        rates.push((at, nominal));
+    }
     f.header("bytes_per_timestamp", 4)?;
     f.header("bytes_per_coord", 2)?;
     f.header("pos_format", "t,x1,y1,x2,y2,numpix1,numpix2")?;
@@ -860,7 +923,8 @@ fn open_pos(mut f: LtxFile, positions: Positions, detection: Option<&Detection>)
         f.header(&on_one_line(key), on_one_line(value))?;
     }
     f.count_header("num_pos_samples")?;
-    Ok(Pos { file: f, encoding: Encoding { origin: [min_x, min_y], scale }, samples: 0 })
+    let encoding = Encoding { origin: [min_x, min_y], scale };
+    Ok(Pos { file: f, encoding, samples: 0, steady: Steady::new(positions.fps), rates })
 }
 
 impl Files<Chunk> for LtxFiles {
@@ -926,6 +990,14 @@ impl Files<Chunk> for LtxFiles {
             let clock = self.streams.positions.map(|p| p.clock);
             for sample in &positions.samples {
                 let seconds = clock.map_or(0.0, |clock| self.origins.since(clock, sample.time));
+                if let Some(off) = pos.steady.check(pos.samples, seconds) {
+                    log::warn!(
+                        "Write LTX: position {} is {off:+.1} frames from where {:.6} hz puts it, so the .pos file \
+                         says nominal_sample_rate, not sample_rate: go by its timestamps",
+                        pos.samples + 1,
+                        1.0 / pos.steady.period,
+                    );
+                }
                 self.record.clear();
                 self.record.extend_from_slice(&ticks(seconds));
                 let led = |i: usize| sample.leds[i].map_or([f32::NAN, f32::NAN, 0.0], |b| [b.x, b.y, b.area as f32]);
@@ -1001,7 +1073,12 @@ impl Files<Chunk> for LtxFiles {
         for egf in self.egf {
             paths.push(egf.file.finish(seconds, egf.samples)?);
         }
-        if let Some(pos) = self.pos {
+        if let Some(mut pos) = self.pos {
+            if pos.steady.drifted {
+                for (at, line) in &pos.rates {
+                    pos.file.swap(*at, line)?;
+                }
+            }
             paths.push(pos.file.finish(seconds, pos.samples)?);
         }
         for ttl in [self.ttl, self.pos_ttl].into_iter().flatten() {
@@ -1393,6 +1470,61 @@ mod tests {
         let untimed = DataStreamIn { spikes: Some(spikes), ..Default::default() };
         assert!(without_time(&untimed).is_some());
         assert_eq!(without_time(&DataStreamIn::default()), None, "nothing by the board's clock");
+    }
+
+    /// The `.pos` file written for positions at `times` (by the camera's clock), declared at 50 fps.
+    fn pos_file(name: &str, times: impl Iterator<Item = f64>) -> Vec<u8> {
+        let dir = std::env::temp_dir().join(format!("ephys-rs-ltx-{name}-{}", std::process::id()));
+        let base = dir.join("test");
+        let positions =
+            Positions { fps: 50.0, width: 640, height: 480, source: CAMERA_TRACKER, clock: Clock::seconds_of(CAMERA) };
+        let streams = DataStreamIn { positions: Some(positions), ..Default::default() };
+        let mut files = Box::new(LtxFiles::open(&base, Local::now(), streams, Recorded::default()).unwrap());
+        let mut chunk = Chunk::new(streams);
+        let samples = &mut chunk.inputs.positions.give().samples;
+        for (frame, time) in times.enumerate() {
+            let leds = [None, None];
+            let pixels_per_metre = f32::NAN;
+            samples.push(PositionSample { frame: frame as u64, time, leds, timing_led: None, pixels_per_metre });
+        }
+        files.write(&chunk).unwrap();
+        files.finish().unwrap();
+        let pos = read(&base, ".pos");
+        std::fs::remove_dir_all(&dir).unwrap();
+        pos
+    }
+
+    /// Whether the `.pos` file has a header `key`.
+    fn has(bytes: &[u8], key: &str) -> bool {
+        String::from_utf8_lossy(bytes).split("\r\n").any(|l| l.starts_with(&format!("{key} ")))
+    }
+
+    #[test]
+    fn positions_at_their_rate_say_so() {
+        // A minute at 50 fps, starting 3 s into the camera's clock, each a millisecond out either way.
+        let jitter = |n: usize| if n.is_multiple_of(2) { 0.001 } else { -0.001 };
+        let pos = pos_file("steady", (0..3000).map(|n| 3.0 + n as f64 / 50.0 + jitter(n)));
+        assert_eq!(
+            (header(&pos, "timebase"), header(&pos, "sample_rate")),
+            ("50.000000 hz".into(), "50.000000 hz".into())
+        );
+        assert!(!has(&pos, "nominal_sample_rate") && !has(&pos, "nominal_timebase"));
+        assert_eq!(header(&pos, "num_pos_samples"), "3000");
+        assert_eq!(header(&pos, "bytes_per_timestamp"), "4", "the next header's intact");
+    }
+
+    #[test]
+    fn positions_not_at_their_rate_only_say_it_nominally() {
+        // A dropped frame: the 101st position is where the 102nd should be.
+        let dropped = pos_file("dropped", (0..200).map(|n| (n + (n >= 100) as usize) as f64 / 50.0));
+        // A camera at 49.9 fps: a position more than half a frame (10 ms) late after 5 s.
+        let slow = pos_file("slow", (0..3000).map(|n| n as f64 / 49.9));
+        for pos in [dropped, slow] {
+            assert!(!has(&pos, "sample_rate") && !has(&pos, "timebase"), "legacy code can't find them");
+            assert_eq!(header(&pos, "nominal_sample_rate"), "50.000000 hz");
+            assert_eq!(header(&pos, "nominal_timebase"), "50.000000 hz");
+            assert_eq!(header(&pos, "bytes_per_timestamp"), "4", "the next header's intact");
+        }
     }
 
     #[test]

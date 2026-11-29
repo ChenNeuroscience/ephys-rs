@@ -45,6 +45,13 @@ on. If they come from different boards, they can't line up: Write LTX warns, and
 Positions, the timing LED's changes and log lines are timed by the camera's (or the VR computer's) clock, so count
 from the first of them; Post-Process Positions LTX lines positions up with the board afterwards.
 
+Each position has its own timestamp, but `name.pos` also gives a rate (`sample_rate` and `timebase`: the camera's
+**Frame rate**), and some legacy code takes the nth position to be at n frames, without reading the timestamps. If any
+position is more than half a frame from where that puts it, counting from the first (the camera running a little slow
+or fast, as an externally triggered one may, or a frame dropped), the file gives the rate as `nominal_sample_rate` and
+`nominal_timebase` instead, so such code fails rather than drifting quietly. Post-Process Positions LTX syncs at the
+nominal rate, and its file gives it as `sample_rate` again, as its positions are then at that rate.
+
 ## Write Raw
 
 > **Writer.** In: `continuous`, `events`. ◇ `after recording`.
@@ -128,7 +135,7 @@ The board's clock is taken as true, and the positions are put on it in three ste
    there are no pairs it's estimated from either side. The chart shows the offset through the recording, over the
    pairs.
 3. **Resampling.** Each position is put on the board's clock, then in the nearest slot of the rate the positions say
-   they're at (`sample_rate`), from the start of recording. Positions aren't interpolated: where two land in one
+   they're at (`sample_rate`, or `nominal_sample_rate`), from the start of recording. Positions aren't interpolated: where two land in one
    slot, the nearer is kept and the other dropped, and an empty slot is filled with a position whose LEDs weren't
    found.
 
