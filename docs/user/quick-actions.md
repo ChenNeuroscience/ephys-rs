@@ -105,7 +105,8 @@ been open before always reopens where it was. The first time, it goes in one of 
 - *Specific location*: exactly where it was when the quick action was made, in a group of the same size and
   position. This is how to make a quick action that lays windows out just so.
 - *Use default location*: where ephys-rs puts any new window, building up its default layout.
-- *By group shape*: as a tab in the largest, widest or tallest group, at the front or the back.
+- *By group shape*: as a tab in the largest, widest or tallest group, at the front or the back. Of two as wide, the
+  widest is the shorter, and of two as tall, the tallest is the narrower.
 
 Windows placed in a specific location go first, then those in the default location, then those by group shape; each
 in turn left to right as they are in the editor. The ⓘ beside each choice shows a sketch of where the window goes.

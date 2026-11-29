@@ -1079,7 +1079,11 @@ mod tests {
         layout.open(viewer, None);
         let mut action = QuickAction::from_graph("Detector", &graph, &Layout::default(), &[detector]);
         action.roles[0].rule.if_not_found = IfNotFound::DoNothing;
-        assert_ne!(layout.largest_group(&[]), layout.tallest_group(&[]), "the tallest, of two as tall, is home's");
+        assert_ne!(
+            layout.largest_group(&[]),
+            layout.tallest_group(&[]),
+            "the tallest, of two as tall, is the narrower"
+        );
         let by = |shape| ByShape { shape, at: Position::Front };
         let group = |layout: &Layout| layout.group_of(Pane::Node(detector));
         for (shape, expected) in

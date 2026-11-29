@@ -359,26 +359,39 @@ impl Layout {
     /// The largest group of tabs showing (as laid out: see `rects`), other than `except`: of two as large, the first
     /// made.
     pub fn largest_group(&self, except: &[TileId]) -> Option<TileId> {
-        self.group_with_most(except, Rect::area)
+        self.group_with_most(except, Rect::area, |_| 0.0)
     }
 
-    /// The widest group of tabs showing, as `largest_group` finds the largest.
+    /// The widest group of tabs showing, as `largest_group` finds the largest: of two as wide, the shorter.
     pub fn widest_group(&self, except: &[TileId]) -> Option<TileId> {
-        self.group_with_most(except, Rect::width)
+        self.group_with_most(except, Rect::width, Rect::height)
     }
 
-    /// The tallest group of tabs showing, as `largest_group` finds the largest.
+    /// The tallest group of tabs showing, as `largest_group` finds the largest: of two as tall, the narrower.
     pub fn tallest_group(&self, except: &[TileId]) -> Option<TileId> {
-        self.group_with_most(except, Rect::height)
+        self.group_with_most(except, Rect::height, Rect::width)
     }
 
-    /// The group of tabs showing (as laid out: see `rects`), other than `except`, with the most of `measure` (its area,
-    /// say): of two with as much, the first made.
-    fn group_with_most(&self, except: &[TileId], measure: fn(&Rect) -> f32) -> Option<TileId> {
+    /// The group of tabs showing (as laid out: see `rects`), other than `except`, with the most of `most` (its area,
+    /// say), then of those, the least of `then_least`: of two alike, the first made. Sizes are to the nearest point, as
+    /// groups a split makes alike can differ by a hair.
+    fn group_with_most(
+        &self,
+        except: &[TileId],
+        most: fn(&Rect) -> f32,
+        then_least: fn(&Rect) -> f32,
+    ) -> Option<TileId> {
         let rects = self.rects();
         let groups = self.groups_in(&rects);
-        let size = |tile: &TileId| rects.get(tile).map_or(0.0, measure);
-        groups.into_iter().filter(|g| !except.contains(g)).rev().max_by(|a, b| size(a).total_cmp(&size(b)))
+        let key = |tile: &TileId| {
+            let rect = rects.get(tile);
+            (rect.map_or(0.0, most).round(), -rect.map_or(0.0, then_least).round())
+        };
+        let order = |a: &TileId, b: &TileId| {
+            let (a, b) = (key(a), key(b));
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+        };
+        groups.into_iter().filter(|g| !except.contains(g)).rev().max_by(order)
     }
 
     /// The group of tabs beside `group` (as laid out: see `rects`): on its right, or failing that its left, the one
@@ -592,6 +605,20 @@ mod tests {
         assert_eq!(layout.group_of(node(3)), Some(home), "home's, as the first's is the one it's opened from");
         layout.open(NodeId(4), None);
         assert_eq!(layout.group_of(node(4)), Some(first), "the largest");
+    }
+
+    #[test]
+    fn the_tallest_of_two_as_tall_is_the_narrower_and_the_widest_of_two_as_wide_the_shorter() {
+        let mut layout = Layout::default();
+        let home = layout.group_of(Pane::Home).unwrap();
+        // A quarter of the width on home's right, as tall: made after home, but narrower.
+        let narrow = layout.split(home, node(1), Side::Right, 0.25);
+        assert_eq!(layout.tallest_group(&[]), Some(narrow));
+        // Below home, as wide, and shorter: two fifths of their column.
+        let short = layout.split(home, node(2), Side::Below, 0.4);
+        assert_eq!(layout.widest_group(&[]), Some(short));
+        assert_eq!(layout.tallest_group(&[]), Some(narrow), "still the tallest");
+        assert_eq!(layout.largest_group(&[]), Some(home), "the largest's still home's");
     }
 
     #[test]
